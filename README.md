@@ -14,7 +14,7 @@ Needs Obsidian 1.11.4 or later, on a computer.
 4. Enter the folder that holds your book notes.
 5. If you used the `highlights.py` script, copy its `imported.json` into the plugin's folder. It is read once.
 6. Run **Preview new highlights** to see which note each quote would go to.
-7. Run **Import new highlights** to add them.
+7. Run **Import new highlights** to add them. It shows "Syncing highlights..." until it ends, then the result. A window opens only when something was skipped.
 
 ## Automatic import
 
@@ -23,7 +23,7 @@ Turn on **Import automatically on this device** in the settings. It is off by de
 - It checks when Obsidian starts, then every 15 minutes. Obsidian must be open, and the reader must have synced.
 - It waits while you're typing, and while the plugin's settings are open.
 - It only uses a book note whose name matches exactly (`Title` or `Author - Title`), or one you've imported into before. If the title on the reader has a subtitle that your note's name doesn't, import that book once yourself.
-- It tells you when quotes were added. It shows a problem once, not every time.
+- While it runs, the status bar shows "Syncing highlights...". It tells you when quotes were added or something failed, and otherwise stays quiet. It shows a problem once, not every time.
 - **Turn it on for one device only.** Two devices adding to the same synced note can create conflict copies.
 
 ## Wallabag articles

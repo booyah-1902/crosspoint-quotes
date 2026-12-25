@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CrossPointQuotes from '../src/main';
 import { md5 } from '../src/md5';
 import type { PluginData } from '../src/types';
-import { MarkdownView, modals, network, notices } from './obsidian-stub';
+import { activity, MarkdownView, modals, network, notices } from './obsidian-stub';
 
 const PASSWORD = 'invented-password';
 const saved = { serverUrl: 'https://sync.example', username: 'reader', passwordSecret: 'my-secret', booksFolder: 'Books' };
@@ -70,6 +70,7 @@ let requests: string[];
 beforeEach(() => {
 	notices.length = 0;
 	modals.length = 0;
+	activity.length = 0;
 	requests = [];
 	network.handler = ({ url }) => {
 		requests.push(url);
@@ -148,13 +149,51 @@ describe('import', () => {
 			sendToWallabag: false,
 			wallabagQueue: [],
 		});
-		expect(shown()).toContain('1 quote added.');
+		expect(notices).toEqual(['Added 1 quote to Dune.']);
+		expect(modals).toEqual([]);
+	});
+
+	it('shows that it is syncing until the result is known', async () => {
+		const { plugin } = start();
+		await plugin.onload();
+		await plugin.import();
+		await plugin.import();
+		network.handler = () => ({ status: 500, headers: {}, json: null });
+		await plugin.import();
+		const syncing = ['show: Syncing highlights...', 'hide: Syncing highlights...'];
+		expect(activity.filter((text) => !text.startsWith('status:'))).toEqual([
+			...syncing,
+			'Added 1 quote to Dune.',
+			...syncing,
+			'No new highlights.',
+			...syncing,
+			'CrossPoint Sync returned error 500.',
+		]);
+	});
+
+	it('explains in a window why a book was skipped', async () => {
+		const { plugin } = start({ files: { [HISTORY]: '["d1:old"]' } });
+		await plugin.onload();
+		await plugin.import();
+		expect(shown()).toContain('Skipped:');
+		expect(notices).toEqual([]);
+	});
+
+	it('hides the message and says nothing more when the plugin is turned off', async () => {
+		const { plugin } = start();
+		await plugin.onload();
+		const running = plugin.import();
+		plugin.onunload();
+		await running;
+		expect(activity.filter((text) => text.startsWith('show:'))).toHaveLength(activity.filter((text) => text.startsWith('hide:')).length);
+		expect([notices, modals]).toEqual([[], []]);
 	});
 
 	it('changes nothing the second time, also after a restart', async () => {
 		const first = start();
 		await first.plugin.onload();
 		await first.plugin.import();
+		notices.length = 0;
 		const second = start({ data: first.disk.saved, files: first.files });
 		await second.plugin.onload();
 		await second.plugin.import();
@@ -198,7 +237,7 @@ describe('import', () => {
 		await Promise.all([plugin.import(), press('Import everything as new')]);
 		expect(files[NOTE]).toBe(after);
 		expect(disk.saved.historyRead).toBe(true);
-		expect(shown()).toContain('1 already there');
+		expect(notices).toEqual(['Added 1 quote to Dune.']);
 	});
 
 	it('saves an open note first, so unsaved typing is kept', async () => {
@@ -276,7 +315,7 @@ describe('import', () => {
 		await plugin.onload();
 		await Promise.all([plugin.import(), plugin.import()]);
 		expect(written).toEqual([NOTE]);
-		expect(notices).toEqual(['Already checking for highlights.']);
+		expect(notices).toEqual(['Already checking for highlights.', 'Added 1 quote to Dune.']);
 	});
 });
 
@@ -361,7 +400,7 @@ describe('Wallabag articles', () => {
 			{ text: '', quote: 'Words', ranges: [{ start: '/p[1]', startOffset: 5, end: '/p[1]', endOffset: 10 }] },
 		]);
 		expect(disk.saved.wallabagQueue).toEqual([]);
-		expect(shown()).toContain('1 highlight sent to Wallabag.');
+		expect(notices).toEqual(['Added 1 quote to Title. 1 highlight sent to Wallabag.', 'No new highlights.']);
 	});
 
 	it('writes the note even when sending fails, and sends later', async () => {
@@ -457,7 +496,7 @@ describe('automatic import', () => {
 		plugin.setAutomatic(true);
 		await plugin.tick();
 		expect(files[NOTE]).toBe(after);
-		expect(notices).toEqual(['1 quote added to Dune.']);
+		expect(notices).toEqual(['Added 1 quote to Dune.']);
 		const before15 = requests.length;
 		wait(14 * MINUTE);
 		await plugin.tick();
@@ -468,6 +507,25 @@ describe('automatic import', () => {
 		expect(files[NOTE]).toBe(after);
 		expect(notices).toHaveLength(1);
 		expect(modals).toEqual([]);
+	});
+
+	it('uses the status bar, and stays quiet when nothing is new', async () => {
+		const { plugin } = start({ data: { ...ready, imported: ['d1:old', 'd1:new'] } });
+		await plugin.onload();
+		plugin.setAutomatic(true);
+		activity.length = 0;
+		await plugin.tick();
+		expect(activity).toEqual(['status: Syncing highlights...', 'status: ']);
+	});
+
+	it('clears the status bar after an error', async () => {
+		network.handler = () => ({ status: 500, headers: {}, json: null });
+		const { plugin } = start({ data: ready });
+		await plugin.onload();
+		plugin.setAutomatic(true);
+		await plugin.tick();
+		expect(activity.at(-2)).toBe('status: ');
+		expect(notices).toEqual(['CrossPoint Sync returned error 500.']);
 	});
 
 	it('waits while you type', async () => {

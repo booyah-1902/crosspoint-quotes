@@ -4,7 +4,7 @@ import { newArticleNote, readWallabagId } from './article-note';
 import { addIds, parseHistory } from './history';
 import { followRename, onlyCertain, planImport, runImport, type BookPlan, type ImportReport, type NoteStore } from './importer';
 import { NoHistoryModal, ReportModal } from './modals';
-import { addedMessage, count, importReport, LIMIT_WARNING, previewReport, sendLines } from './report';
+import { addedMessage, count, importReport, LIMIT_WARNING, needsWindow, previewReport, sendLines } from './report';
 import { CHECK_EVERY_MS, isDue } from './schedule';
 import { mergeData, QuotesSettingTab, readData } from './settings';
 import { sendQueued, type SendReport } from './sender';
@@ -24,6 +24,7 @@ class SetupError extends Error {}
 /** Kept in this device's local storage, so it never syncs. */
 const AUTOMATIC_KEY = 'crosspoint-quotes-automatic';
 const TIMEOUT_MS = 30_000;
+const SYNCING = 'Syncing highlights...';
 
 /** Gives up after a while, so an unreachable server can't block later imports. */
 function withTimeout<T>(work: Promise<T>): Promise<T> {
@@ -53,6 +54,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(r
 export default class CrossPointQuotes extends Plugin {
 	data!: PluginData;
 	private settingTab!: QuotesSettingTab;
+	private statusBar!: HTMLElement;
 	private busy = false;
 	private unloaded = false;
 	private saving: Promise<void> = Promise.resolve();
@@ -65,6 +67,8 @@ export default class CrossPointQuotes extends Plugin {
 		this.data = readData(await this.loadData());
 		this.settingTab = new QuotesSettingTab(this.app, this);
 		this.addSettingTab(this.settingTab);
+		this.statusBar = this.addStatusBarItem();
+		this.setStatus('');
 		this.addCommand({ id: 'preview', name: 'Preview new highlights', callback: () => void this.preview() });
 		this.addCommand({ id: 'import', name: 'Import new highlights', callback: () => void this.import() });
 		this.registerEvent(
@@ -82,6 +86,12 @@ export default class CrossPointQuotes extends Plugin {
 
 	onunload(): void {
 		this.unloaded = true;
+	}
+
+	/** Shows a text in the status bar. An empty text takes no space. */
+	private setStatus(text: string): void {
+		this.statusBar.setText(text);
+		this.statusBar.toggle(text !== '');
 	}
 
 	/** Saves one at a time, so an older save can't finish last. */
@@ -135,8 +145,10 @@ export default class CrossPointQuotes extends Plugin {
 		if (!isDue(Date.now(), this.lastImport, this.lastTyped)) return;
 		this.busy = true;
 		this.lastImport = Date.now();
+		this.setStatus(SYNCING);
 		try {
-			this.showProblemOnce(await this.importQuietly());
+			const problem = await this.importQuietly().finally(() => this.setStatus(''));
+			this.showProblemOnce(problem);
 		} catch (error) {
 			const known = error instanceof ApiError || error instanceof SetupError;
 			this.showProblemOnce(known ? error.message : 'The automatic import went wrong. Run a preview to see what is left.');
@@ -160,10 +172,7 @@ export default class CrossPointQuotes extends Plugin {
 		const skipped = report.results.filter((result) => result.problem).length;
 		const problems = skipped > 0 ? [`${count(skipped, 'book or article was', 'books and articles were')} skipped. Run a preview to see why.`] : [];
 		const send = await this.sendHighlights(plan);
-		if (send) {
-			show(send.sent > 0 ? `${count(send.sent, 'highlight', 'highlights')} sent to Wallabag.` : '');
-			problems.push(...sendLines({ ...send, sent: 0 }));
-		}
+		if (send) problems.push(...sendLines({ ...send, sent: 0 }));
 		if (plan.limitReached) problems.push(LIMIT_WARNING);
 		return problems.join(' ');
 	}
@@ -190,22 +199,25 @@ export default class CrossPointQuotes extends Plugin {
 			const historyFound = await this.readHistory();
 			if (!historyFound && !(await this.askToImportEverything())) return;
 
-			const plan = await this.plan(password);
-			const { plans, limitReached } = plan;
-			if (!historyFound) {
-				this.data.historyRead = true;
-				await this.save();
-			}
-			if (plans.length === 0 && !(this.data.sendToWallabag && this.data.wallabagQueue.length > 0)) {
-				new Notice('No new highlights.');
-				if (limitReached) new Notice(LIMIT_WARNING);
-				return;
-			}
-			const report = await this.runPlans(plans);
-			const send = report.stopped ? null : await this.sendHighlights(plan);
+			const syncing = new Notice(SYNCING, 0);
+			const { report, limitReached, send } = await this.importAll(password, historyFound).finally(() => syncing.hide());
 			if (this.unloaded) return;
-			new ReportModal(this.app, importReport(report, limitReached, send)).open();
+			const done = [addedMessage(report), ...sendLines(send && { ...send, skipped: [], problem: '' })].filter(Boolean).join(' ');
+			const explain = needsWindow(report, limitReached, send);
+			if (done || !explain) new Notice(done || 'No new highlights.');
+			if (explain) new ReportModal(this.app, importReport(report, limitReached, send)).open();
 		});
+	}
+
+	private async importAll(password: string, historyFound: boolean) {
+		const plan = await this.plan(password);
+		if (!historyFound) {
+			this.data.historyRead = true;
+			await this.save();
+		}
+		const report = await this.runPlans(plan.plans);
+		const send = report.stopped ? null : await this.sendHighlights(plan);
+		return { report, limitReached: plan.limitReached, send };
 	}
 
 	private runPlans(plans: BookPlan[]): Promise<ImportReport> {
@@ -278,6 +290,7 @@ export default class CrossPointQuotes extends Plugin {
 		try {
 			await job();
 		} catch (error) {
+			if (this.unloaded) return;
 			const known = error instanceof ApiError || error instanceof SetupError;
 			new Notice(known ? error.message : 'Something went wrong. Run a preview to see what is left to import.');
 		} finally {

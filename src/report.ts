@@ -39,14 +39,19 @@ export function previewReport(plans: BookPlan[], limitReached: boolean, historyM
 	};
 }
 
-/** One line for an automatic import, or an empty text when nothing was added. */
+/** One line about the quotes added, or an empty text when nothing was added. */
 export function addedMessage({ results }: ImportReport): string {
 	const changed = results.filter((result) => result.added > 0);
 	const added = changed.reduce((sum, result) => sum + result.added, 0);
 	if (added === 0) return '';
 	const names = changed.slice(0, 3).map((result) => result.plan.title);
 	if (changed.length > 3) names.push(`${changed.length - 3} more`);
-	return `${count(added, 'quote', 'quotes')} added to ${names.join(', ')}.`;
+	return `Added ${count(added, 'quote', 'quotes')} to ${names.join(', ')}.`;
+}
+
+/** True when something was left out, so one line isn't enough. */
+export function needsWindow({ results, stopped }: ImportReport, limitReached: boolean, send: SendReport | null): boolean {
+	return stopped || limitReached || results.some((result) => result.problem) || (send !== null && (send.skipped.length > 0 || send.problem !== ''));
 }
 
 /** What happened with Wallabag. Empty when there was nothing to send. */
