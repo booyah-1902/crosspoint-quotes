@@ -1,11 +1,23 @@
 /** A small stand-in for the parts of Obsidian the plugin uses. */
 export const notices: string[] = [];
 export const modals: Modal[] = [];
+/** Messages that stay until the plugin hides them, and the texts of the status bar, in the order they changed. */
+export const activity: string[] = [];
 export const network = { handler: (_: { url: string; headers: Record<string, string>; body?: string }): unknown => null };
 
 export class Notice {
-	constructor(message: string) {
-		notices.push(message);
+	constructor(
+		private readonly message: string,
+		duration?: number,
+	) {
+		if (duration === 0) activity.push(`show: ${message}`);
+		else {
+			activity.push(message);
+			notices.push(message);
+		}
+	}
+	hide(): void {
+		activity.push(`hide: ${this.message}`);
 	}
 }
 
@@ -74,6 +86,9 @@ export class Plugin {
 	}
 	addCommand(): void {}
 	addSettingTab(): void {}
+	addStatusBarItem() {
+		return { setText: (text: string) => void activity.push(`status: ${text}`), toggle: (): void => {} };
+	}
 	registerEvent(): void {}
 	registerInterval(id: number): void {
 		clearInterval(id);
