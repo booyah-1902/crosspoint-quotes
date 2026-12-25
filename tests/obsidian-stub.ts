@@ -9,18 +9,17 @@ export class Notice {
 	}
 }
 
-/** Collects the text a modal shows. */
+/** Collects the text a modal shows, and its buttons. */
 class FakeElement {
 	lines: string[] = [];
+	buttons = new Map<string, () => void>();
 	createEl(_tag: string, options: { text?: string } = {}): FakeElement {
 		if (options.text) this.lines.push(options.text);
 		const child = new FakeElement();
 		child.lines = this.lines;
 		return child;
 	}
-	empty(): void {
-		this.lines = [];
-	}
+	empty(): void {}
 }
 
 export class Modal {
@@ -30,14 +29,38 @@ export class Modal {
 		return this;
 	}
 	onOpen(): void {}
+	onClose(): void {}
 	open(): void {
 		modals.push(this);
 		this.onOpen();
 	}
+	close(): void {
+		this.onClose();
+	}
+}
+
+class FakeButton {
+	text = '';
+	constructor(private readonly el: FakeElement) {}
+	setButtonText(text: string): this {
+		this.text = text;
+		return this;
+	}
+	onClick(callback: () => void): this {
+		this.el.buttons.set(this.text, callback);
+		return this;
+	}
+}
+
+export class Setting {
+	constructor(private readonly el: FakeElement) {}
+	addButton(build: (button: FakeButton) => void): this {
+		build(new FakeButton(this.el));
+		return this;
+	}
 }
 
 export class Plugin {
-	commands: { id: string; callback: () => void }[] = [];
 	saved: unknown = null;
 	constructor(
 		public app: unknown,
@@ -49,15 +72,24 @@ export class Plugin {
 	async saveData(data: unknown): Promise<void> {
 		this.saved = JSON.parse(JSON.stringify(data));
 	}
-	addCommand(command: { id: string; callback: () => void }): void {
-		this.commands.push(command);
-	}
+	addCommand(): void {}
 	addSettingTab(): void {}
+	registerEvent(): void {}
+}
+
+export class MarkdownView {
+	saves = 0;
+	constructor(
+		public file: { path: string },
+		private readonly write: () => void,
+	) {}
+	async save(): Promise<void> {
+		this.saves++;
+		this.write();
+	}
 }
 
 export class PluginSettingTab {}
 export class SecretComponent {}
-export class Setting {}
-
-export const requestUrl = async (request: { url: string; headers: Record<string, string> }) =>
-	network.handler(request);
+export const normalizePath = (path: string) => path.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/|\/$/g, '');
+export const requestUrl = async (request: { url: string; headers: Record<string, string> }) => network.handler(request);

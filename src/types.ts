@@ -9,13 +9,29 @@ export interface Highlight {
 	document: string;
 	id: string;
 	text: string;
+	/** The note written on the highlight in CrossPoint. Often empty. */
+	note: string;
 	createdAt: number;
 }
 
-/** Saved in data.json, which can end up on GitHub. No secrets here. */
 export interface Settings {
 	serverUrl: string;
 	username: string;
 	/** The name of the secret in Obsidian's SecretStorage, not the password. */
 	passwordSecret: string;
+	/** Only notes in this folder can match a book. */
+	booksFolder: string;
 }
+
+/** What has been imported so far. */
+export interface ImportState {
+	/** True once imported.json was read, or the user chose to start without it. */
+	historyRead: boolean;
+	/** "document:id" of every highlight already handled. IDs are only ever added. */
+	imported: string[];
+	/** Which note belongs to which document. */
+	notes: Record<string, string>;
+}
+
+/** Everything in data.json, which can end up on GitHub. No secrets here. */
+export type PluginData = Settings & ImportState;

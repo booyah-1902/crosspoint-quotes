@@ -4,7 +4,7 @@ import { ApiError, fetchHighlights, normalizeServerUrl, type HttpResponse } from
 import { md5 } from '../src/md5';
 
 const PASSWORD = 'invented-password';
-const settings = { serverUrl: 'https://sync.example/', username: 'reader', passwordSecret: 'my-secret' };
+const settings = { serverUrl: 'https://sync.example/', username: 'reader', passwordSecret: 'my-secret', booksFolder: 'Books' };
 
 const reply = (json: unknown, status = 200, headers = {}): HttpResponse => ({ status, json, headers });
 const clip = (n: number) => ({ document: 'd1', id: `id${n}`, text: `Quote ${n}`, created_at: n });
@@ -65,7 +65,7 @@ describe('fetchHighlights', () => {
 		]);
 		expect(await result).toEqual({
 			books: new Map([['d1', { title: 'Dune', filename: 'dune.epub' }]]),
-			highlights: [{ document: 'd1', id: 'id1', text: 'Quote 1', createdAt: 1 }],
+			highlights: [{ document: 'd1', id: 'id1', text: 'Quote 1', note: '', createdAt: 1 }],
 			limitReached: false,
 		});
 		expect(urls).toEqual(['https://sync.example/api/v1/documents', 'https://sync.example/api/v1/clippings']);
@@ -93,6 +93,15 @@ describe('fetchHighlights', () => {
 	])('with %i highlights, limitReached is %s', async (n, expected) => {
 		const items = Array.from({ length: n }, (_, i) => clip(i));
 		expect((await run([noBooks(), reply({ items })]).result).limitReached).toBe(expected);
+	});
+
+	it.each([
+		['My note', 'My note'],
+		[null, ''],
+		[undefined, ''],
+	])('reads the note %j', async (note, expected) => {
+		const { highlights } = await run([noBooks(), reply({ items: [{ ...clip(1), note }] })]).result;
+		expect(highlights[0]?.note).toBe(expected);
 	});
 
 	it('accepts IDs of any length', async () => {
