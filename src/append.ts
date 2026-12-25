@@ -99,7 +99,7 @@ export function appendQuotes(text: string, quotes: Quote[]): AppendResult | null
 	const isProtected = findProtected(lines);
 	if (!isProtected) return null;
 
-	const heading = lines.findIndex((line, i) => !isProtected[i] && /^#+\s*Highlights\s*$/.test(line.text));
+	const heading = lines.findIndex((line, i) => !isProtected[i] && /^#{1,6}\s+Highlights\s*$/.test(line.text));
 	const level = heading < 0 ? 0 : /^#+/.exec(lines[heading]!.text)![0].length;
 	let end = lines.length;
 	if (heading >= 0) {
@@ -114,13 +114,16 @@ export function appendQuotes(text: string, quotes: Quote[]): AppendResult | null
 	const numbered = lines.slice(start, end).filter((line) => /^\d+\.\s/.test(line.text));
 	const present = new Set(numbered.map((line) => bare(line.text.replace(/^\d+\.\s*/, ''))));
 	const fresh: Quote[] = [];
+	let alreadyThere = 0;
 	for (const quote of quotes) {
 		const key = bare(quote.text);
-		if (!key || present.has(key)) continue;
+		if (key ? present.has(key) : !quote.note.trim()) {
+			if (key) alreadyThere++;
+			continue;
+		}
 		present.add(key);
 		fresh.push(quote);
 	}
-	const alreadyThere = quotes.length - fresh.length;
 	if (fresh.length === 0) return { text, added: 0, alreadyThere };
 
 	const eol = text.includes('\r\n') ? '\r\n' : '\n';

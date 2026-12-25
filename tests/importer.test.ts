@@ -223,7 +223,7 @@ describe('articles', () => {
 			const state = fresh();
 			const v = vault({ 'Books/Emma.md': '' });
 			const plans = planImport(new Map([...shelf, ...books]), [mark('a1', 'q'), mark('d2', 'b', 2)], state, FOLDERS, infos(Object.keys(v.files)));
-			await runImport(plans, state, v.store(state), send);
+			await runImport(plans, state, v.store(state), () => send);
 			expect(state.wallabagQueue).toEqual(send ? ['a1:q'] : []);
 			expect(state.imported).toHaveLength(2);
 		}

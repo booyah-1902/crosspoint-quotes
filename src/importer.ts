@@ -149,7 +149,8 @@ export async function runImport(
 	plans: BookPlan[],
 	state: ImportState,
 	store: NoteStore,
-	sendToWallabag = false,
+	/** Asked again for every article, because the switch can be turned off during an import. */
+	sendToWallabag: () => boolean = () => false,
 ): Promise<ImportReport> {
 	const results: BookResult[] = [];
 	const toCreate = new Set(plans.filter((plan) => plan.isNew).map((plan) => plan.path));
@@ -189,7 +190,7 @@ export async function runImport(
 
 		const keys = plan.highlights.map(keyOf);
 		state.imported = addIds(state.imported, keys);
-		if (sendToWallabag && plan.article) state.wallabagQueue = addIds(state.wallabagQueue, keys);
+		if (plan.article && sendToWallabag()) state.wallabagQueue = addIds(state.wallabagQueue, keys);
 		state.notes = { ...state.notes, [plan.document]: plan.path };
 		try {
 			await store.save();

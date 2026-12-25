@@ -21,8 +21,8 @@ Needs Obsidian 1.11.4 or later, on a computer.
 Turn on **Import automatically on this device** in the settings. It is off by default, and each device has its own switch.
 
 - It checks when Obsidian starts, then every 15 minutes. Obsidian must be open, and the reader must have synced.
-- It waits while you're typing.
-- It only uses a book note whose name matches exactly (`Title` or `Author - Title`), or one you've imported into before.
+- It waits while you're typing, and while the plugin's settings are open.
+- It only uses a book note whose name matches exactly (`Title` or `Author - Title`), or one you've imported into before. If the title on the reader has a subtitle that your note's name doesn't, import that book once yourself.
 - It tells you when quotes were added. It shows a problem once, not every time.
 - **Turn it on for one device only.** Two devices adding to the same synced note can create conflict copies.
 

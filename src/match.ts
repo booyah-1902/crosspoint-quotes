@@ -1,4 +1,4 @@
-/** `exact` is false when the note's name only contains the title. */
+/** `exact` is false when the note's name only contains the title, or only matches the part before a colon. */
 export type Match = { path: string; exact: boolean } | { path: null; reason: 'none' | 'several' };
 
 /** Lower case, without accents or punctuation, so "Napoléon" and "napoleon" are equal. */
@@ -19,11 +19,12 @@ export function findNote(title: string, paths: string[]): Match {
 		const name = nameOf(path);
 		return { path, name: plain(name), titleOnly: plain(name.replace(/^.*? - /, '')) };
 	});
-	for (const wanted of [plain(title), plain(title.split(':')[0]!)]) {
+	const full = plain(title);
+	for (const wanted of [full, plain(title.split(':')[0]!)]) {
 		if (!wanted) continue;
 		const exact = notes.filter((note) => note.name === wanted || note.titleOnly === wanted);
 		const hits = exact.length > 0 ? exact : notes.filter((note) => ` ${note.name} `.includes(` ${wanted} `));
-		if (hits.length === 1) return { path: hits[0]!.path, exact: exact.length > 0 };
+		if (hits.length === 1) return { path: hits[0]!.path, exact: exact.length > 0 && wanted === full };
 		if (hits.length > 1) return { path: null, reason: 'several' };
 	}
 	return { path: null, reason: 'none' };

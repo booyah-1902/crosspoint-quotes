@@ -527,6 +527,32 @@ describe('automatic import', () => {
 		expect(files[path]).toBe(after);
 	});
 
+	it('does not add to another book of the same series', async () => {
+		const page = network.handler;
+		network.handler = (request) =>
+			request.url.endsWith('/documents')
+				? { status: 200, headers: {}, json: { items: [{ document: 'd1', title: 'Dune: Part Two', filename: 'x.epub' }], next: null } }
+				: page(request);
+		const { plugin, files } = start({ data: ready });
+		await plugin.onload();
+		plugin.setAutomatic(true);
+		await plugin.tick();
+		expect(files[NOTE]).toBe(before);
+	});
+
+	it('waits while the settings are open', async () => {
+		const { plugin } = start({ data: ready });
+		await plugin.onload();
+		plugin.setAutomatic(true);
+		const tab = (plugin as unknown as { settingTab: { shown: boolean; hide(): void } }).settingTab;
+		tab.shown = true;
+		await plugin.tick();
+		expect(requests).toEqual([]);
+		tab.hide();
+		await plugin.tick();
+		expect(requests).not.toEqual([]);
+	});
+
 	it('writes nothing after the plugin was turned off', async () => {
 		const { plugin, written } = start({ data: ready });
 		await plugin.onload();
@@ -554,6 +580,48 @@ describe('data.json changed by another device', () => {
 			imported: ['d1:mine', 'd2:theirs'],
 			notes: { d1: 'Books/A.md', d2: 'Books/B.md' },
 		});
+	});
+
+	it('keeps imported IDs after a restart, and rewrites the file only when needed', async () => {
+		const { plugin, disk } = start({ data: { ...saved, historyRead: true, imported: ['d1:mine'] } });
+		await plugin.onload();
+		disk.saved = { ...disk.saved, imported: ['d2:theirs'] };
+		await plugin.onExternalSettingsChange();
+		expect(disk.saved.imported).toEqual(['d1:mine', 'd2:theirs']);
+		const file = disk.saved;
+		await plugin.onExternalSettingsChange();
+		expect(disk.saved).toBe(file);
+	});
+
+	it('keeps the new name of a note when the file has the old one', async () => {
+		const { plugin, disk } = start({ data: { ...saved, notes: { d1: NOTE } } });
+		await plugin.onload();
+		disk.saved = { ...disk.saved, notes: { d1: 'Books/Old name.md' } };
+		await plugin.onExternalSettingsChange();
+		expect(plugin.data.notes).toEqual({ d1: NOTE });
+	});
+
+	it('empties the Wallabag queue when sending was turned off there, and never queues twice', async () => {
+		const queue = { ...saved, sendToWallabag: true, imported: ['w:a', 'w:b'], wallabagQueue: ['w:b'] };
+		const { plugin, disk } = start({ data: queue });
+		await plugin.onload();
+		disk.saved = { ...disk.saved, wallabagQueue: ['w:a', 'w:b', 'w:c'], imported: ['w:a', 'w:b', 'w:c'] };
+		await plugin.onExternalSettingsChange();
+		expect(plugin.data.wallabagQueue).toEqual(['w:b', 'w:c']);
+		disk.saved = { ...disk.saved, sendToWallabag: false, wallabagQueue: [] };
+		await plugin.onExternalSettingsChange();
+		expect(plugin.data.wallabagQueue).toEqual([]);
+	});
+
+	it('does not replace what a newer copy of the plugin saved', async () => {
+		const { plugin, disk } = start({ data: { ...saved, imported: ['d1:old'] } });
+		await plugin.onload();
+		plugin.onunload();
+		disk.saved = { ...disk.saved, booksFolder: 'New', imported: ['d1:old', 'd9:newCopy'] };
+		plugin.data.imported.push('d1:justWritten');
+		await plugin.save();
+		expect(disk.saved.booksFolder).toBe('New');
+		expect([...disk.saved.imported].sort()).toEqual(['d1:justWritten', 'd1:old', 'd9:newCopy']);
 	});
 
 	it('ignores an empty file', async () => {

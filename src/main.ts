@@ -6,7 +6,7 @@ import { followRename, onlyCertain, planImport, runImport, type BookPlan, type I
 import { NoHistoryModal, ReportModal } from './modals';
 import { addedMessage, count, importReport, LIMIT_WARNING, previewReport, sendLines } from './report';
 import { CHECK_EVERY_MS, isDue } from './schedule';
-import { QuotesSettingTab, readData } from './settings';
+import { mergeData, QuotesSettingTab, readData } from './settings';
 import { sendQueued, type SendReport } from './sender';
 import type { Book, Highlight, NoteInfo, PluginData } from './types';
 import { Wallabag } from './wallabag';
@@ -52,6 +52,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(r
 
 export default class CrossPointQuotes extends Plugin {
 	data!: PluginData;
+	private settingTab!: QuotesSettingTab;
 	private busy = false;
 	private unloaded = false;
 	private saving: Promise<void> = Promise.resolve();
@@ -62,7 +63,8 @@ export default class CrossPointQuotes extends Plugin {
 
 	async onload(): Promise<void> {
 		this.data = readData(await this.loadData());
-		this.addSettingTab(new QuotesSettingTab(this.app, this));
+		this.settingTab = new QuotesSettingTab(this.app, this);
+		this.addSettingTab(this.settingTab);
 		this.addCommand({ id: 'preview', name: 'Preview new highlights', callback: () => void this.preview() });
 		this.addCommand({ id: 'import', name: 'Import new highlights', callback: () => void this.import() });
 		this.registerEvent(
@@ -84,26 +86,32 @@ export default class CrossPointQuotes extends Plugin {
 
 	/** Saves one at a time, so an older save can't finish last. */
 	save(): Promise<void> {
-		this.saving = this.saving.catch(() => {}).then(() => this.saveData(this.data));
+		this.saving = this.saving.catch(() => {}).then(async () => {
+			// After a reload, the new copy of the plugin may have saved already. Add to its file, don't replace it.
+			if (this.unloaded) this.merge(await this.loadData());
+			await this.saveData(this.data);
+		});
 		return this.saving;
 	}
 
-	/** Another device or program changed data.json. Takes its settings, but never forgets an imported highlight. */
+	/** Another device or program changed data.json. */
 	async onExternalSettingsChange(): Promise<void> {
-		const { imported, historyRead, notes, wallabagQueue } = this.data;
-		const loaded: unknown = await this.loadData();
-		if (typeof loaded !== 'object' || loaded === null) return; // still being synced
+		const disk = this.merge(await this.loadData());
+		if (!disk) return;
+		// Save only when the file misses something, or two devices would keep rewriting it.
+		const saved = new Set(disk.imported);
+		if (this.data.imported.some((id) => !saved.has(id))) await this.save();
+	}
+
+	/** Takes over a newer data.json. Returns what was in it, or null when it can't be used, for example during a sync. */
+	private merge(loaded: unknown): PluginData | null {
+		if (typeof loaded !== 'object' || loaded === null) return null;
 		const disk = readData(loaded);
-		Object.assign(this.data, disk, {
-			imported: addIds(addIds(imported, this.data.imported), disk.imported),
-			historyRead: historyRead || disk.historyRead,
-			notes: { ...notes, ...this.data.notes, ...disk.notes },
-			// What this device already dealt with must not be queued again.
-			wallabagQueue: addIds(
-				wallabagQueue,
-				disk.wallabagQueue.filter((key) => !imported.includes(key)),
-			),
-		});
+		Object.assign(
+			this.data,
+			mergeData(this.data, disk, (path) => this.app.vault.getFileByPath(path) !== null),
+		);
+		return disk;
 	}
 
 	isAutomatic(): boolean {
@@ -123,7 +131,7 @@ export default class CrossPointQuotes extends Plugin {
 
 	/** Runs every minute. Starts an automatic import when one is due. */
 	async tick(): Promise<void> {
-		if (this.unloaded || this.busy || !this.isAutomatic()) return;
+		if (this.unloaded || this.busy || !this.isAutomatic() || this.settingTab.isOpen()) return;
 		if (!isDue(Date.now(), this.lastImport, this.lastTyped)) return;
 		this.busy = true;
 		this.lastImport = Date.now();
@@ -144,12 +152,18 @@ export default class CrossPointQuotes extends Plugin {
 		if (!this.data.historyRead) throw new SetupError('Automatic import is waiting. Run a preview or an import yourself first.');
 		const plan = await this.plan(password);
 		const report = await this.runPlans(onlyCertain(plan.plans));
-		const message = addedMessage(report);
-		if (message && !this.unloaded) new Notice(message);
+		const show = (message: string) => {
+			if (message && !this.unloaded) new Notice(message);
+		};
+		show(addedMessage(report));
 		if (report.stopped) return 'The automatic import stopped, because its list of highlights couldn’t be saved.';
 		const skipped = report.results.filter((result) => result.problem).length;
 		const problems = skipped > 0 ? [`${count(skipped, 'book or article was', 'books and articles were')} skipped. Run a preview to see why.`] : [];
-		problems.push(...sendLines(await this.sendHighlights(plan)));
+		const send = await this.sendHighlights(plan);
+		if (send) {
+			show(send.sent > 0 ? `${count(send.sent, 'highlight', 'highlights')} sent to Wallabag.` : '');
+			problems.push(...sendLines({ ...send, sent: 0 }));
+		}
 		if (plan.limitReached) problems.push(LIMIT_WARNING);
 		return problems.join(' ');
 	}
@@ -205,7 +219,7 @@ export default class CrossPointQuotes extends Plugin {
 			process: (path, change) => this.changeNote(path, change),
 			save: () => this.save(),
 		};
-		return runImport(plans, this.data, store, this.data.sendToWallabag);
+		return runImport(plans, this.data, store, () => this.data.sendToWallabag);
 	}
 
 	/** Sends waiting article highlights, when the switch is on. Runs after the notes are done and saved. */
