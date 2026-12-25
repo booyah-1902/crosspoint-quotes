@@ -1,0 +1,57 @@
+import type { BookPlan, ImportReport } from './importer';
+
+const QUOTE_LENGTH = 100;
+
+export interface Report {
+	title: string;
+	intro: string[];
+	sections: { heading: string; detail: string; quotes: string[] }[];
+}
+
+export const LIMIT_WARNING =
+	'The server returned its maximum of 5000 highlights. Older ones that were never imported may be missing.';
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function short(text: string): string {
+	const line = text.trim().replace(/\s+/g, ' ');
+	return line.length > QUOTE_LENGTH ? `${line.slice(0, QUOTE_LENGTH)}…` : line;
+}
+
+export function previewReport(plans: BookPlan[], limitReached: boolean, historyMissing: boolean): Report {
+	const total = plans.reduce((sum, plan) => sum + plan.highlights.length, 0);
+	const intro = [
+		total === 0
+			? 'No new highlights.'
+			: `${count(total, 'new highlight', 'new highlights')} in ${count(plans.length, 'book', 'books')}. Your notes weren’t changed.`,
+	];
+	if (historyMissing) intro.push('There is no imported.json in the plugin’s folder, so every highlight is shown as new.');
+	if (limitReached) intro.push(LIMIT_WARNING);
+	return {
+		title: 'New highlights',
+		intro,
+		sections: plans.map((plan) => ({
+			heading: `${plan.title} (${plan.highlights.length})`,
+			detail: plan.path === null ? `Skipped: ${plan.reason}.` : `Goes to: ${plan.path}`,
+			quotes: plan.highlights.map((highlight) => short(highlight.text)),
+		})),
+	};
+}
+
+export function importReport({ results, stopped }: ImportReport, limitReached: boolean): Report {
+	const added = results.reduce((sum, result) => sum + result.added, 0);
+	const intro = [added === 0 ? 'No quotes were added.' : `${count(added, 'quote', 'quotes')} added.`];
+	if (stopped) {
+		intro.push('The import stopped, because the list of imported highlights couldn’t be saved. Run it again to continue.');
+	}
+	if (limitReached) intro.push(LIMIT_WARNING);
+	return {
+		title: 'Import finished',
+		intro,
+		sections: results.map(({ plan, added: n, alreadyThere, problem }) => {
+			const done = [`${n} added to ${plan.path ?? ''}`];
+			if (alreadyThere > 0) done.push(`${alreadyThere} already there`);
+			return { heading: plan.title, detail: problem ? `Skipped: ${problem}.` : `${done.join(', ')}.`, quotes: [] };
+		}),
+	};
+}

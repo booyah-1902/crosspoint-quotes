@@ -4,7 +4,7 @@ import { ApiError, fetchHighlights, normalizeServerUrl, type HttpResponse } from
 import { md5 } from '../src/md5';
 
 const PASSWORD = 'invented-password';
-const settings = { serverUrl: 'https://sync.example/', username: 'reader', passwordSecret: 'my-secret' };
+const settings = { serverUrl: 'https://sync.example/', username: 'reader', passwordSecret: 'my-secret', booksFolder: 'Books' };
 
 const reply = (json: unknown, status = 200, headers = {}): HttpResponse => ({ status, json, headers });
 const clip = (n: number) => ({ document: 'd1', id: `id${n}`, text: `Quote ${n}`, created_at: n });
