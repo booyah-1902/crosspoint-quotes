@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CrossPointQuotes from '../src/main';
 import { md5 } from '../src/md5';
@@ -138,7 +139,15 @@ describe('import', () => {
 		await plugin.import();
 		expect(files[NOTE]).toBe(after);
 		expect(written).toEqual([NOTE]);
-		expect(disk.saved).toEqual({ ...saved, ...noWallabag, historyRead: true, imported: ['d1:old', 'd1:new'], notes: { d1: NOTE } });
+		expect(disk.saved).toEqual({ 
+			...saved,
+			...noWallabag,
+			historyRead: true,
+			imported: ['d1:old', 'd1:new'],
+			notes: { d1: NOTE },
+			sendToWallabag: false,
+			wallabagQueue: [],
+		});
 		expect(shown()).toContain('1 quote added.');
 	});
 
@@ -318,6 +327,74 @@ describe('Wallabag articles', () => {
 		expect(shown()).toContain('Goes to a new note: Articles/Title.md');
 		expect(requests.some((url) => url.includes('wallabag'))).toBe(false);
 		expect(files).toEqual({});
+	});
+
+	const posts = () => requests.filter((url) => url.includes('/api/annotations/'));
+
+	it('sends nothing to Wallabag by default', async () => {
+		const { plugin, disk } = begin();
+		await plugin.onload();
+		await plugin.import();
+		expect(posts()).toEqual([]);
+		expect(disk.saved.wallabagQueue).toEqual([]);
+	});
+
+	it('sends a highlight once, after the note is written', async () => {
+		const content = '<p>Some Words here</p>';
+		const bodies: string[] = [];
+		const base = wallabag;
+		wallabag = (path, body) => {
+			if (path.startsWith('/api/annotations/')) {
+				if (body) bodies.push(body);
+				return { status: 200, headers: {}, json: body ? { id: 1 } : { total: 0, rows: [] } };
+			}
+			if (path.startsWith('/api/entries/')) return { status: 200, headers: {}, json: { id: 12, title: 'T', content } };
+			return base(path, body);
+		};
+		const { plugin, files, disk } = begin();
+		await plugin.onload();
+		await plugin.setSendToWallabag(true);
+		await plugin.import();
+		await plugin.import();
+		expect(files['Articles/Title.md']).toContain('1. "Words"');
+		expect(bodies.map((body) => JSON.parse(body) as unknown)).toEqual([
+			{ text: '', quote: 'Words', ranges: [{ start: '/p[1]', startOffset: 5, end: '/p[1]', endOffset: 10 }] },
+		]);
+		expect(disk.saved.wallabagQueue).toEqual([]);
+		expect(shown()).toContain('1 highlight sent to Wallabag.');
+	});
+
+	it('writes the note even when sending fails, and sends later', async () => {
+		let broken = true;
+		const base = wallabag;
+		let sent = 0;
+		wallabag = (path, body) => {
+			if (path.startsWith('/api/annotations/')) {
+				if (broken) return { status: 500, headers: {}, json: null };
+				if (body) sent++;
+				return { status: 200, headers: {}, json: { total: 0, rows: [] } };
+			}
+			if (path.startsWith('/api/entries/')) return { status: 200, headers: {}, json: { id: 12, content: '<p>Words</p>' } };
+			return base(path, body);
+		};
+		const { plugin, files, disk } = begin();
+		await plugin.onload();
+		await plugin.setSendToWallabag(true);
+		await plugin.import();
+		expect(files['Articles/Title.md']).toContain('1. "Words"');
+		expect(disk.saved.wallabagQueue).toEqual(['w:x']);
+		expect(shown()).toContain('error 500');
+		broken = false;
+		await plugin.import();
+		expect([sent, disk.saved.wallabagQueue]).toEqual([1, []]);
+	});
+
+	it('forgets what was waiting when the switch is turned off', async () => {
+		const { plugin, disk } = begin();
+		await plugin.onload();
+		plugin.data.wallabagQueue = ['w:x'];
+		await plugin.setSendToWallabag(false);
+		expect(disk.saved.wallabagQueue).toEqual([]);
 	});
 
 	it('checks the connection', async () => {

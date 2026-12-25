@@ -2,13 +2,21 @@ import { MarkdownView, normalizePath, Notice, Plugin, requestUrl } from 'obsidia
 import { ApiError, fetchHighlights, type Http } from './api';
 import { newArticleNote, readWallabagId } from './article-note';
 import { addIds, parseHistory } from './history';
-import { followRename, onlyCertain, planImport, runImport, type BookPlan, type ImportReport } from './importer';
+import { followRename, onlyCertain, planImport, runImport, type BookPlan, type ImportReport, type NoteStore } from './importer';
 import { NoHistoryModal, ReportModal } from './modals';
-import { addedMessage, count, importReport, LIMIT_WARNING, previewReport } from './report';
+import { addedMessage, count, importReport, LIMIT_WARNING, previewReport, sendLines } from './report';
 import { CHECK_EVERY_MS, isDue } from './schedule';
 import { QuotesSettingTab, readData } from './settings';
-import type { NoteInfo, PluginData } from './types';
+import { sendQueued, type SendReport } from './sender';
+import type { Book, Highlight, NoteInfo, PluginData } from './types';
 import { Wallabag } from './wallabag';
+
+interface Plan {
+	plans: BookPlan[];
+	limitReached: boolean;
+	books: Map<string, Book>;
+	highlights: Highlight[];
+}
 
 /** Something the user has to fix first. The message is shown as it is. */
 class SetupError extends Error {}
@@ -82,7 +90,7 @@ export default class CrossPointQuotes extends Plugin {
 
 	/** Another device or program changed data.json. Takes its settings, but never forgets an imported highlight. */
 	async onExternalSettingsChange(): Promise<void> {
-		const { imported, historyRead, notes } = this.data;
+		const { imported, historyRead, notes, wallabagQueue } = this.data;
 		const loaded: unknown = await this.loadData();
 		if (typeof loaded !== 'object' || loaded === null) return; // still being synced
 		const disk = readData(loaded);
@@ -90,6 +98,11 @@ export default class CrossPointQuotes extends Plugin {
 			imported: addIds(addIds(imported, this.data.imported), disk.imported),
 			historyRead: historyRead || disk.historyRead,
 			notes: { ...notes, ...this.data.notes, ...disk.notes },
+			// What this device already dealt with must not be queued again.
+			wallabagQueue: addIds(
+				wallabagQueue,
+				disk.wallabagQueue.filter((key) => !imported.includes(key)),
+			),
 		});
 	}
 
@@ -99,6 +112,13 @@ export default class CrossPointQuotes extends Plugin {
 
 	setAutomatic(on: boolean): void {
 		this.app.saveLocalStorage(AUTOMATIC_KEY, on ? true : null);
+	}
+
+	/** Turning it off also forgets what was waiting, so nothing old is sent when it's turned on again. */
+	async setSendToWallabag(on: boolean): Promise<void> {
+		this.data.sendToWallabag = on;
+		if (!on) this.data.wallabagQueue = [];
+		await this.save();
 	}
 
 	/** Runs every minute. Starts an automatic import when one is due. */
@@ -122,14 +142,15 @@ export default class CrossPointQuotes extends Plugin {
 		const password = this.checkSettings();
 		// Starting without the history could bring back old quotes, so a person has to do it.
 		if (!this.data.historyRead) throw new SetupError('Automatic import is waiting. Run a preview or an import yourself first.');
-		const { plans, limitReached } = await this.plan(password);
-		const report = await this.runPlans(onlyCertain(plans));
+		const plan = await this.plan(password);
+		const report = await this.runPlans(onlyCertain(plan.plans));
 		const message = addedMessage(report);
 		if (message && !this.unloaded) new Notice(message);
 		if (report.stopped) return 'The automatic import stopped, because its list of highlights couldn’t be saved.';
 		const skipped = report.results.filter((result) => result.problem).length;
 		const problems = skipped > 0 ? [`${count(skipped, 'book or article was', 'books and articles were')} skipped. Run a preview to see why.`] : [];
-		if (limitReached) problems.push(LIMIT_WARNING);
+		problems.push(...sendLines(await this.sendHighlights(plan)));
+		if (plan.limitReached) problems.push(LIMIT_WARNING);
 		return problems.join(' ');
 	}
 
@@ -155,24 +176,27 @@ export default class CrossPointQuotes extends Plugin {
 			const historyFound = await this.readHistory();
 			if (!historyFound && !(await this.askToImportEverything())) return;
 
-			const { plans, limitReached } = await this.plan(password);
+			const plan = await this.plan(password);
+			const { plans, limitReached } = plan;
 			if (!historyFound) {
 				this.data.historyRead = true;
 				await this.save();
 			}
-			if (plans.length === 0) {
+			if (plans.length === 0 && !(this.data.sendToWallabag && this.data.wallabagQueue.length > 0)) {
 				new Notice('No new highlights.');
 				if (limitReached) new Notice(LIMIT_WARNING);
 				return;
 			}
 			const report = await this.runPlans(plans);
-			new ReportModal(this.app, importReport(report, limitReached)).open();
+			const send = report.stopped ? null : await this.sendHighlights(plan);
+			if (this.unloaded) return;
+			new ReportModal(this.app, importReport(report, limitReached, send)).open();
 		});
 	}
 
 	private runPlans(plans: BookPlan[]): Promise<ImportReport> {
-		const wallabag = new Wallabag(this.wallabagLogin(), http);
-		return runImport(plans, this.data, {
+		const wallabag = this.connectWallabag();
+		const store: NoteStore = {
 			newArticle: async (article, highlightedAt) => {
 				this.checkWallabagSettings();
 				return newArticleNote(article, await wallabag.entry(article.id), highlightedAt);
@@ -180,6 +204,25 @@ export default class CrossPointQuotes extends Plugin {
 			create: (path, text) => this.createNote(path, text),
 			process: (path, change) => this.changeNote(path, change),
 			save: () => this.save(),
+		};
+		return runImport(plans, this.data, store, this.data.sendToWallabag);
+	}
+
+	/** Sends waiting article highlights, when the switch is on. Runs after the notes are done and saved. */
+	private async sendHighlights({ books, highlights }: Plan): Promise<SendReport | null> {
+		if (!this.data.sendToWallabag || this.data.wallabagQueue.length === 0) return null;
+		try {
+			this.checkWallabagSettings();
+		} catch (error) {
+			return { sent: 0, skipped: [], problem: error instanceof ApiError ? error.message : '' };
+		}
+		return sendQueued(books, highlights, this.data, this.connectWallabag(), () => this.save());
+	}
+
+	private connectWallabag(): Wallabag {
+		return new Wallabag(this.wallabagLogin(), async (url, headers, body) => {
+			this.stopIfUnloaded();
+			return http(url, headers, body);
 		});
 	}
 
@@ -263,9 +306,10 @@ export default class CrossPointQuotes extends Plugin {
 		return new Promise((resolve) => new NoHistoryModal(this.app, resolve).open());
 	}
 
-	private async plan(password: string): Promise<{ plans: BookPlan[]; limitReached: boolean }> {
+	private async plan(password: string): Promise<Plan> {
 		const { books, highlights, limitReached } = await fetchHighlights(this.data, password, http, sleep);
-		return { plans: planImport(books, highlights, this.data, this.data, await this.listNotes()), limitReached };
+		const plans = planImport(books, highlights, this.data, this.data, await this.listNotes());
+		return { plans, limitReached, books, highlights };
 	}
 
 	private listNotes(): Promise<NoteInfo[]> {

@@ -1,4 +1,5 @@
 import type { BookPlan, ImportReport } from './importer';
+import type { SendReport } from './sender';
 
 const QUOTE_LENGTH = 100;
 
@@ -48,12 +49,22 @@ export function addedMessage({ results }: ImportReport): string {
 	return `${count(added, 'quote', 'quotes')} added to ${names.join(', ')}.`;
 }
 
-export function importReport({ results, stopped }: ImportReport, limitReached: boolean): Report {
+/** What happened with Wallabag. Empty when there was nothing to send. */
+export function sendLines(report: SendReport | null): string[] {
+	if (!report) return [];
+	const lines = report.skipped.map(({ title, reason }) => `A highlight in “${title}” wasn’t sent to Wallabag: ${reason}.`);
+	if (report.sent > 0) lines.unshift(`${count(report.sent, 'highlight', 'highlights')} sent to Wallabag.`);
+	if (report.problem) lines.push(`Not everything was sent to Wallabag: ${report.problem.replace(/\.$/, '')}. It will be tried again.`);
+	return lines;
+}
+
+export function importReport({ results, stopped }: ImportReport, limitReached: boolean, send: SendReport | null = null): Report {
 	const added = results.reduce((sum, result) => sum + result.added, 0);
 	const intro = [added === 0 ? 'No quotes were added.' : `${count(added, 'quote', 'quotes')} added.`];
 	if (stopped) {
 		intro.push('The import stopped, because the list of imported highlights couldn’t be saved. Run it again to continue.');
 	}
+	intro.push(...sendLines(send));
 	if (limitReached) intro.push(LIMIT_WARNING);
 	return {
 		title: 'Import finished',

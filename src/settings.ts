@@ -38,6 +38,10 @@ export function readData(data: unknown): PluginData {
 		// Without a usable list, the history has to be read again.
 		historyRead: saved.historyRead === true && imported !== null,
 		imported: imported ?? [],
+		sendToWallabag: saved.sendToWallabag === true,
+		wallabagQueue: Array.isArray(saved.wallabagQueue)
+			? saved.wallabagQueue.filter((id): id is string => typeof id === 'string')
+			: [],
 		notes: Object.fromEntries(notes.filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
 	};
 }
@@ -88,6 +92,14 @@ export class QuotesSettingTab extends PluginSettingTab {
 		this.addSecret('wallabagClientSecretSecret', 'Client secret', 'the client secret');
 		this.addText('wallabagUsername', 'Username', 'Your Wallabag username.');
 		this.addSecret('wallabagPasswordSecret', 'Password', 'your Wallabag password');
+		new Setting(containerEl)
+			.setName('Send highlights to Wallabag')
+			.setDesc(
+				'Marks the words you highlight on the reader in the article on Wallabag too. Only highlights imported from now on are sent. Nothing in Wallabag is changed or deleted.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.data.sendToWallabag).onChange((on) => this.plugin.setSendToWallabag(on)),
+			);
 		new Setting(containerEl)
 			.setName('Connection')
 			.setDesc('Reads the server’s version and signs in. Changes nothing.')

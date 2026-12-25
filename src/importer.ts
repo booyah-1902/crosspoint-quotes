@@ -145,7 +145,12 @@ export function onlyCertain(plans: BookPlan[]): BookPlan[] {
 }
 
 /** Adds the quotes, one note at a time, and saves what was imported after each note. */
-export async function runImport(plans: BookPlan[], state: ImportState, store: NoteStore): Promise<ImportReport> {
+export async function runImport(
+	plans: BookPlan[],
+	state: ImportState,
+	store: NoteStore,
+	sendToWallabag = false,
+): Promise<ImportReport> {
 	const results: BookResult[] = [];
 	const toCreate = new Set(plans.filter((plan) => plan.isNew).map((plan) => plan.path));
 	for (const plan of plans) {
@@ -182,7 +187,9 @@ export async function runImport(plans: BookPlan[], state: ImportState, store: No
 		result.added = done.added;
 		result.alreadyThere = done.alreadyThere;
 
-		state.imported = addIds(state.imported, plan.highlights.map(keyOf));
+		const keys = plan.highlights.map(keyOf);
+		state.imported = addIds(state.imported, keys);
+		if (sendToWallabag && plan.article) state.wallabagQueue = addIds(state.wallabagQueue, keys);
 		state.notes = { ...state.notes, [plan.document]: plan.path };
 		try {
 			await store.save();
