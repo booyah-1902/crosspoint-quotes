@@ -7,6 +7,12 @@ interface Line {
 	eol: string;
 }
 
+export interface Quote {
+	text: string;
+	/** Your note on the highlight, or an empty text. */
+	note: string;
+}
+
 export interface AppendResult {
 	text: string;
 	added: number;
@@ -62,6 +68,16 @@ function bare(line: string): string {
 		.replace(/^["'\s]+|["'\s]+$/g, '');
 }
 
+/**
+ * Puts a note on one line. A backslash is added when its first characters would
+ * otherwise turn into a heading, a ruler, a code block or an empty list number.
+ */
+function noteLine(note: string): string {
+	return oneLine(note)
+		.replace(/^(?=#{1,6}(\s|$)|`{3}|~{3}|[-=*_\s]+$)/, '\\')
+		.replace(/^(\d+)([.)])$/, '$1\\$2');
+}
+
 const isBlank = (line: Line) => line.text.trim() === '';
 const isEmptyNumber = (line: Line) => /^\s*\d+\.\s*$/.test(line.text);
 
@@ -75,9 +91,10 @@ function continuesList(section: Line[]): boolean {
 /**
  * Adds quotes to the end of a note's Highlights section, as `4. "Quote"`.
  * Every existing line stays, except the empty numbers at the very end of the section.
+ * A quote's note goes on an indented line under it, only at the moment the quote is added.
  * Returns null, meaning "don't touch this note", when a code block is never closed.
  */
-export function appendQuotes(text: string, quotes: string[]): AppendResult | null {
+export function appendQuotes(text: string, quotes: Quote[]): AppendResult | null {
 	const lines = splitLines(text);
 	const isProtected = findProtected(lines);
 	if (!isProtected) return null;
@@ -93,10 +110,12 @@ export function appendQuotes(text: string, quotes: string[]): AppendResult | nul
 	const start = heading < 0 ? end : heading + 1;
 
 	// Leave out what is already in the section, and repeats within this batch.
-	const present = new Set(lines.slice(start, end).map((line) => bare(line.text.replace(/^\s*\d+\.\s*/, ''))));
-	const fresh: string[] = [];
-	for (const quote of quotes.map(oneLine)) {
-		const key = bare(quote);
+	// Only numbered lines count as quotes, so your own text never hides one.
+	const numbered = lines.slice(start, end).filter((line) => /^\d+\.\s/.test(line.text));
+	const present = new Set(numbered.map((line) => bare(line.text.replace(/^\d+\.\s*/, ''))));
+	const fresh: Quote[] = [];
+	for (const quote of quotes) {
+		const key = bare(quote.text);
 		if (!key || present.has(key)) continue;
 		present.add(key);
 		fresh.push(quote);
@@ -129,7 +148,13 @@ export function appendQuotes(text: string, quotes: string[]): AppendResult | nul
 	} else if (blanksBefore.length === 0 && !continuesList(lines.slice(start, contentEnd))) {
 		added.push(line(''));
 	}
-	for (const quote of fresh) added.push(line(`${++last}. "${quote}"`));
+	for (const quote of fresh) {
+		const marker = `${++last}. `;
+		added.push(line(`${marker}"${oneLine(quote.text)}"`));
+		const note = noteLine(quote.note);
+		// Indented as far as the quote's text, so it belongs to the same list item.
+		if (note) added.push(line(' '.repeat(marker.length) + note));
+	}
 	if (end < lines.length && blanksAfter.length === 0) added.push(line(''));
 
 	// The file keeps its own last line ending, or keeps having none.

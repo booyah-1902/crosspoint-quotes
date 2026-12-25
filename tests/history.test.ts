@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addIds, onlyNew, parseHistory } from '../src/history';
 
-const mark = (document: string, id: string) => ({ document, id, text: 'q', createdAt: 1 });
+const mark = (document: string, id: string) => ({ document, id, text: 'q', note: '', createdAt: 1 });
 const LONG = 'a'.repeat(32);
 
 describe('parseHistory', () => {

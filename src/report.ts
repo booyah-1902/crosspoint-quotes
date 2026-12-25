@@ -33,7 +33,7 @@ export function previewReport(plans: BookPlan[], limitReached: boolean, historyM
 		sections: plans.map((plan) => ({
 			heading: `${plan.title} (${plan.highlights.length})`,
 			detail: plan.path === null ? `Skipped: ${plan.reason}.` : `Goes to: ${plan.path}`,
-			quotes: plan.highlights.map((highlight) => short(highlight.text)),
+			quotes: plan.highlights.map(({ text, note }) => short(text) + (note.trim() ? ` (note: ${short(note)})` : '')),
 		})),
 	};
 }

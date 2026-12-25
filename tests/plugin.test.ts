@@ -9,7 +9,7 @@ const saved = { serverUrl: 'https://sync.example', username: 'reader', passwordS
 const HISTORY = '.obsidian/plugins/crosspoint-quotes/imported.json';
 const NOTE = 'Books/A - Dune.md';
 const before = '---\nRating: 5\n---\n## Highlights\n1. "Old"\nMy thought\n2.\n';
-const after = '---\nRating: 5\n---\n## Highlights\n1. "Old"\nMy thought\n2. "New"\n';
+const after = '---\nRating: 5\n---\n## Highlights\n1. "Old"\nMy thought\n2. "New"\n   My note\n';
 
 /** A vault that only offers what the plugin may use. Any other call, such as delete, fails the test. */
 function start(options: { data?: unknown; secrets?: Record<string, string>; files?: Record<string, string>; views?: MarkdownView[] } = {}) {
@@ -47,7 +47,7 @@ beforeEach(() => {
 		requests.push(url);
 		const items = url.endsWith('/clippings')
 			? [
-					{ document: 'd1', id: 'new', text: 'New', created_at: 2 },
+					{ document: 'd1', id: 'new', text: 'New', note: 'My note', created_at: 2 },
 					{ document: 'd1', id: 'old', text: 'Old', created_at: 1 },
 				]
 			: [{ document: 'd1', title: 'Dune', filename: 'dune.epub' }];
@@ -74,6 +74,7 @@ describe('preview', () => {
 		await plugin.preview();
 		expect(shown()).toContain('1 new highlight in 1 book.');
 		expect(shown()).toContain(`Goes to: ${NOTE}`);
+		expect(shown()).toContain('New (note: My note)');
 		expect(shown()).not.toContain('Old');
 		expect(files[NOTE]).toBe(before);
 		expect(written).toEqual([]);

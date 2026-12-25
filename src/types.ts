@@ -9,6 +9,8 @@ export interface Highlight {
 	document: string;
 	id: string;
 	text: string;
+	/** The note written on the highlight in CrossPoint. Often empty. */
+	note: string;
 	createdAt: number;
 }
 

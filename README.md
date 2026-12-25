@@ -19,6 +19,7 @@ Needs Obsidian 1.11.4 or later, on a computer.
 ## What it does to a note
 
 - It adds quotes at the end of the `Highlights` section, as `4. "Quote"`. A note without that heading gets one at the end.
+- If the highlight has a note in CrossPoint Sync, it goes on an indented line under the quote. This happens only when the quote is added. Later changes to that note are ignored.
 - It fills the empty numbers at the very end of the section.
 - It changes nothing else, and never creates, renames or deletes a book note.
 - A book is skipped when no note, or more than one, matches its title.

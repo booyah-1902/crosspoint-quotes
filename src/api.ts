@@ -117,7 +117,7 @@ export async function fetchHighlights(
 		) {
 			throw unexpected();
 		}
-		return { document, id, text, createdAt };
+		return { document, id, text, note: typeof item.note === 'string' ? item.note : '', createdAt };
 	});
 
 	return { books, highlights, limitReached: highlights.length >= SERVER_LIMIT };

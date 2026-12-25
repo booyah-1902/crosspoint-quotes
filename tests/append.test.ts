@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { appendQuotes } from '../src/append';
+import { appendQuotes, type Quote } from '../src/append';
 
-const add = (text: string, ...quotes: string[]) => {
-	const result = appendQuotes(text, quotes);
+const add = (text: string, ...quotes: (string | Quote)[]) => {
+	const list = quotes.map((quote) => (typeof quote === 'string' ? { text: quote, note: '' } : quote));
+	const result = appendQuotes(text, list);
 	if (!result) throw new Error('The note was refused');
 	return result;
 };
@@ -74,7 +75,7 @@ describe('appendQuotes', () => {
 	});
 
 	it('refuses a note with a code block that is never closed', () => {
-		expect(appendQuotes('## Highlights\n```\ncode\n', ['One'])).toBeNull();
+		expect(appendQuotes('## Highlights\n```\ncode\n', [{ text: 'One', note: '' }])).toBeNull();
 	});
 
 	it('stays above a heading of the same or a higher level only', () => {
@@ -112,6 +113,46 @@ describe('appendQuotes', () => {
 		expect(add('## Highlights\n1. "One and two"\n', 'One').added).toBe(1);
 	});
 
+	it('puts a note on an indented line under its new quote', () => {
+		const before = '## Highlights\n1. "One"\nMy thought\n2.\n\n## Next\n';
+		expect(add(before, { text: 'Two', note: ' My\n note ' }, 'Three').text).toBe(
+			'## Highlights\n1. "One"\nMy thought\n2. "Two"\n   My note\n3. "Three"\n\n## Next\n',
+		);
+	});
+
+	it('indents a note as far as the text of its quote', () => {
+		const result = add('## Highlights\n9. "Nine"', { text: 'Ten', note: 'Note' });
+		expect(result.text).toBe('## Highlights\n9. "Nine"\n10. "Ten"\n    Note');
+	});
+
+	it('adds no line for a note with only spaces', () => {
+		expect(add('## Highlights\n', { text: 'One', note: ' \n ' }).text).toBe('## Highlights\n1. "One"\n');
+	});
+
+	it.each(['A new note', ''])('never adds, changes or removes a note later (%j)', (note) => {
+		for (const before of ['## Highlights\n1. "One"\n', '## Highlights\n1. "One"\n   First note\n'])
+			expect(add(before, { text: 'One', note })).toEqual({ text: before, added: 0, alreadyThere: 1 });
+	});
+
+	it.each([
+		['# Big', '\\# Big'],
+		['---', '\\---'],
+		['```js', '\\```js'],
+		['~~~', '\\~~~'],
+		['2.', '2\\.'],
+		['#tag', '#tag'],
+		['- item', '- item'],
+		['2. item', '2. item'],
+	])('writes the note %j as %j, and the next import still works', (note, expected) => {
+		const once = add('## Highlights\n', { text: 'One', note }).text;
+		expect(once).toBe(`## Highlights\n1. "One"\n   ${expected}\n`);
+		expect(add(once, 'Two').text).toBe(`${once}2. "Two"\n`);
+	});
+
+	it('does not take a note or your own text for a quote', () => {
+		expect(add('## Highlights\n1. "One"\n   Two\nThree\n', 'Two', 'Three').added).toBe(2);
+	});
+
 	it('changes nothing the second time', () => {
 		const once = add('## Highlights\n\n1.\n2.\n\n## Next\n', 'One', 'Two').text;
 		expect(add(once, 'One', 'Two').text).toBe(once);
@@ -122,6 +163,7 @@ describe('appendQuotes', () => {
 			'## Highlights', '### Highlights', '# Title', '#### Small', '1. "Quote"', '2.', '3. ', '7. Text', '2024. Year',
 			'My thought', '   indented', '- item', '> note', '', '', '   ', '---', '```', '```js', '~~~', '| a | b |', '%% x %%',
 		];
+		const notes = ['', '', 'My note', '```', '# x', '2.', '---', '- item', 'New B', '~~~ a\nb'];
 		let seed = 1;
 		const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
 		let changed = 0;
@@ -129,16 +171,15 @@ describe('appendQuotes', () => {
 			const eol = random(4) === 0 ? '\r\n' : '\n';
 			const lines = Array.from({ length: random(14) }, () => parts[random(parts.length)]!);
 			const before = lines.join(eol) + (random(2) ? eol : '');
-			const result = appendQuotes(before, ['New A', 'New B']);
+			const quotes = ['New A', 'New B'].map((text) => ({ text, note: notes[random(notes.length)]! }));
+			const result = appendQuotes(before, quotes);
 			if (!result) continue;
 			changed++;
 			expectOriginalKept(before, result.text);
 			if (!/^#+ Highlights/m.test(before)) expect(result.text.startsWith(before)).toBe(true);
-			const count = (text: string) => text.split(/\r?\n/).filter((line) => line.trim() && !/^\s*\d+\.\s*$/.test(line)).length;
-			expect(result.text).toMatch(/^\d+\. "New A"\r?\n\d+\. "New B"/m);
-			expect([2, 3]).toContain(count(result.text) - count(before));
+			expect(result.text).toMatch(/^\d+\. "New A"\r?\n( +\S.*\r?\n)?\d+\. "New B"/m);
 			if (eol === '\r\n' && before.includes('\r\n')) expect(result.text).not.toMatch(/[^\r]\n/);
-			expect(appendQuotes(result.text, ['New A', 'New B'])?.text).toBe(result.text);
+			expect(appendQuotes(result.text, quotes)?.text).toBe(result.text);
 		}
 		expect(changed).toBeGreaterThan(2000);
 	});

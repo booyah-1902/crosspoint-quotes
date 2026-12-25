@@ -7,7 +7,7 @@ const books = new Map([
 	['d2', { title: '', filename: 'Emma.epub' }],
 	['d3', { title: 'Site', filename: 'WB 12 - Dune.epub' }],
 ]);
-const mark = (document: string, id: string, createdAt = 1): Highlight => ({ document, id, text: `Quote ${id}`, createdAt });
+const mark = (document: string, id: string, createdAt = 1): Highlight => ({ document, id, text: `Quote ${id}`, note: '', createdAt });
 const fresh = (): ImportState => ({ historyRead: true, imported: [], notes: {} });
 
 function vault(files: Record<string, string>) {
@@ -68,6 +68,17 @@ describe('runImport', () => {
 		expect(saves.map((s) => (JSON.parse(s) as ImportState).imported)).toEqual([['d1:a'], ['d1:a', 'd2:b']]);
 		expect(state.notes).toEqual({ d1: 'Books/Dune.md', d2: 'Books/Emma.md' });
 		expect(report.results.map((r) => r.added)).toEqual([1, 1]);
+	});
+
+	it('adds a note with its quote, and ignores a note written later', async () => {
+		const state = fresh();
+		const files = { 'Books/Dune.md': '## Highlights\n' };
+		const first = { ...mark('d1', 'a'), note: 'My note' };
+		await run(state, files, [first, mark('d1', 'b', 2)]);
+		const expected = '## Highlights\n1. "Quote a"\n   My note\n2. "Quote b"\n';
+		expect(files['Books/Dune.md']).toBe(expected);
+		await run(state, files, [{ ...first, note: 'Changed' }, { ...mark('d1', 'b', 2), note: 'Added later' }]);
+		expect(files['Books/Dune.md']).toBe(expected);
 	});
 
 	it('does not add a quote you deleted from the note', async () => {

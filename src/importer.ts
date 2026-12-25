@@ -87,11 +87,10 @@ export async function runImport(plans: BookPlan[], state: ImportState, store: No
 		results.push(result);
 		if (plan.path === null) continue;
 
-		const quotes = plan.highlights.map((highlight) => highlight.text);
 		let outcome: AppendResult | null = null;
 		try {
 			await store.process(plan.path, (text) => {
-				outcome = appendQuotes(text, quotes);
+				outcome = appendQuotes(text, plan.highlights);
 				return outcome?.text ?? text;
 			});
 		} catch {
