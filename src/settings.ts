@@ -1,43 +1,67 @@
-import { App, PluginSettingTab, Setting } from 'obsidian';
-import MyPlugin from './main';
+import { App, PluginSettingTab, SecretComponent, Setting } from 'obsidian';
+import type CrossPointQuotes from './main';
+import type { Settings } from './types';
 
-/** The settings this plugin saves. */
-export interface MyPluginSettings {
-	/** An example text setting. */
-	mySetting: string;
-}
-
-/** The value of each setting until the user changes it. */
-export const DEFAULT_SETTINGS: MyPluginSettings = {
-	mySetting: 'default',
+export const DEFAULT_SETTINGS: Settings = {
+	serverUrl: 'https://sync.crosspointreader.com',
+	username: '',
+	passwordSecret: '',
 };
 
-/** The plugin's tab in the Obsidian settings window. */
-export class SampleSettingTab extends PluginSettingTab {
-	plugin: MyPlugin;
+/** Keeps only the settings we know, so nothing unexpected is saved back to data.json. */
+export function readSettings(data: unknown): Settings {
+	const saved = (typeof data === 'object' && data !== null ? data : {}) as Record<string, unknown>;
+	const text = (key: keyof Settings): string => {
+		const value = saved[key];
+		return typeof value === 'string' ? value : DEFAULT_SETTINGS[key];
+	};
+	return { serverUrl: text('serverUrl'), username: text('username'), passwordSecret: text('passwordSecret') };
+}
 
-	constructor(app: App, plugin: MyPlugin) {
+export class QuotesSettingTab extends PluginSettingTab {
+	constructor(
+		app: App,
+		private readonly plugin: CrossPointQuotes,
+	) {
 		super(app, plugin);
-		this.plugin = plugin;
 	}
 
-	/** Builds the tab's content each time the user opens it. */
 	display(): void {
 		const { containerEl } = this;
-
+		const { settings } = this.plugin;
 		containerEl.empty();
 
 		new Setting(containerEl)
-			.setName('Settings #1')
-			.setDesc("It's a secret")
+			.setName('Server')
+			.setDesc('Change this only if you run your own CrossPoint Sync server.')
 			.addText((text) =>
 				text
-					.setPlaceholder('Enter your secret')
-					.setValue(this.plugin.settings.mySetting)
+					.setPlaceholder(DEFAULT_SETTINGS.serverUrl)
+					.setValue(settings.serverUrl)
 					.onChange(async (value) => {
-						this.plugin.settings.mySetting = value;
+						settings.serverUrl = value.trim() || DEFAULT_SETTINGS.serverUrl;
 						await this.plugin.saveSettings();
 					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Username')
+			.setDesc('Your CrossPoint Sync username.')
+			.addText((text) =>
+				text.setValue(settings.username).onChange(async (value) => {
+					settings.username = value.trim();
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName('Password')
+			.setDesc('Choose or create a secret that holds your CrossPoint Sync password. It stays on this device.')
+			.addComponent((el) =>
+				new SecretComponent(this.app, el).setValue(settings.passwordSecret).onChange(async (name) => {
+					settings.passwordSecret = name ?? '';
+					await this.plugin.saveSettings();
+				}),
 			);
 	}
 }

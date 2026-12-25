@@ -7,7 +7,9 @@ export default defineConfig(
 		'node_modules',
 		'dist',
 		'esbuild.config.mjs',
-		'version-bump.mjs',
+		'scripts',
+		'tests',
+		'vitest.config.ts',
 		'versions.json',
 		'main.js',
 		'package.json',
@@ -29,4 +31,10 @@ export default defineConfig(
 		},
 	},
 	...obsidianmd.configs.recommended,
+	{
+		rules: {
+			// The suggested replacement needs Obsidian 1.13. This plugin supports 1.11.4.
+			'obsidianmd/settings-tab/prefer-setting-definitions': 'off',
+		},
+	},
 );
