@@ -75,6 +75,9 @@ export class Plugin {
 	addCommand(): void {}
 	addSettingTab(): void {}
 	registerEvent(): void {}
+	registerInterval(id: number): void {
+		clearInterval(id);
+	}
 }
 
 export class MarkdownView {

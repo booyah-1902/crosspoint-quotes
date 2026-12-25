@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CrossPointQuotes from '../src/main';
 import { md5 } from '../src/md5';
 import type { PluginData } from '../src/types';
@@ -25,11 +25,20 @@ function start(options: { data?: unknown; secrets?: Record<string, string>; file
 	const files: Record<string, string> = options.files ?? { [NOTE]: before, [HISTORY]: '["d1:old"]' };
 	const written: string[] = [];
 	const folders = ['Books'];
+	const local = new Map<string, unknown>();
+	let type = () => {};
+	let ready = () => {};
 	let onRename: (file: { path: string }, from: string) => void = () => {};
 	const app = {
 		secretStorage: { getSecret: (name: string) => (options.secrets ?? { 'my-secret': PASSWORD })[name] ?? null },
 		metadataCache: { getFileCache: () => null },
-		workspace: { getLeavesOfType: () => (options.views ?? []).map((view) => ({ view })) },
+		loadLocalStorage: (key: string) => local.get(key) ?? null,
+		saveLocalStorage: (key: string, value: unknown) => void local.set(key, value),
+		workspace: {
+			on: (_event: string, callback: () => void) => (type = callback),
+			onLayoutReady: (callback: () => void) => (ready = callback),
+			getLeavesOfType: () => (options.views ?? []).map((view) => ({ view })),
+		},
 		vault: {
 			configDir: '.obsidian',
 			on: (_event: string, callback: typeof onRename) => (onRename = callback),
@@ -53,7 +62,7 @@ function start(options: { data?: unknown; secrets?: Record<string, string>; file
 	const plugin = new CrossPointQuotes(app as never, { id: 'crosspoint-quotes' } as never);
 	const disk = plugin as unknown as { saved: PluginData };
 	disk.saved = ('data' in options ? options.data : saved) as PluginData;
-	return { plugin, files, written, disk, folders, rename: (from: string, to: string) => onRename({ path: to }, from) };
+	return { plugin, files, written, disk, folders, local, type: () => type(), ready: () => ready(), rename: (from: string, to: string) => onRename({ path: to }, from) };
 }
 
 let requests: string[];
@@ -337,5 +346,145 @@ describe('Wallabag articles', () => {
 			for (const secret of all) expect(notices.join() + shown() + JSON.stringify(disk.saved)).not.toContain(secret);
 		}
 		expect(notices).toHaveLength(3);
+	});
+});
+
+describe('automatic import', () => {
+	const MINUTE = 60_000;
+	beforeEach(() => vi.useFakeTimers({ now: 1_800_000_000_000, toFake: ['Date'] }));
+	afterEach(() => vi.useRealTimers());
+	const ready = { ...saved, historyRead: true, imported: ['d1:old'] };
+	const wait = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+	it('is off by default and makes no request', async () => {
+		const { plugin, ready: layoutReady } = start({ data: ready });
+		await plugin.onload();
+		layoutReady();
+		await plugin.tick();
+		expect(requests).toEqual([]);
+	});
+
+	it('keeps its switch out of data.json', async () => {
+		const { plugin, disk, local } = start({ data: ready });
+		await plugin.onload();
+		plugin.setAutomatic(true);
+		await plugin.save();
+		expect(plugin.isAutomatic()).toBe(true);
+		expect(local.size).toBe(1);
+		expect(JSON.stringify(disk.saved)).not.toContain('utomatic');
+	});
+
+	it('imports, says so once, and waits 15 minutes', async () => {
+		const { plugin, files } = start({ data: ready });
+		await plugin.onload();
+		plugin.setAutomatic(true);
+		await plugin.tick();
+		expect(files[NOTE]).toBe(after);
+		expect(notices).toEqual(['1 quote added to Dune.']);
+		const before15 = requests.length;
+		wait(14 * MINUTE);
+		await plugin.tick();
+		expect(requests).toHaveLength(before15);
+		wait(MINUTE);
+		await plugin.tick();
+		expect(requests.length).toBeGreaterThan(before15);
+		expect(files[NOTE]).toBe(after);
+		expect(notices).toHaveLength(1);
+		expect(modals).toEqual([]);
+	});
+
+	it('waits while you type', async () => {
+		const { plugin, type } = start({ data: ready });
+		await plugin.onload();
+		plugin.setAutomatic(true);
+		type();
+		await plugin.tick();
+		expect(requests).toEqual([]);
+		wait(MINUTE);
+		await plugin.tick();
+		expect(requests).not.toEqual([]);
+	});
+
+	it('never runs together with a manual import', async () => {
+		const { plugin, written } = start({ data: ready });
+		await plugin.onload();
+		plugin.setAutomatic(true);
+		await Promise.all([plugin.tick(), plugin.import(), plugin.tick()]);
+		expect(written).toEqual([NOTE]);
+		wait(20 * MINUTE);
+		await Promise.all([plugin.import(), plugin.tick()]);
+		expect(notices.filter((text) => text.startsWith('Already'))).toHaveLength(1);
+	});
+
+	it('waits for a person when the history was never read', async () => {
+		const { plugin, written } = start();
+		await plugin.onload();
+		plugin.setAutomatic(true);
+		await plugin.tick();
+		expect(notices).toEqual([expect.stringContaining('is waiting')]);
+		expect([written, requests]).toEqual([[], []]);
+	});
+
+	it('shows a repeated problem once, and again after it worked', async () => {
+		const working = network.handler;
+		const { plugin } = start({ data: ready });
+		await plugin.onload();
+		plugin.setAutomatic(true);
+		for (const broken of [true, true, false, true]) {
+			network.handler = broken ? () => ({ status: 500, headers: {}, json: null }) : working;
+			await plugin.tick();
+			wait(15 * MINUTE);
+		}
+		expect(notices.filter((text) => text.includes('error 500'))).toHaveLength(2);
+	});
+
+	it('does not add to a note whose name only contains the title, until you did it once', async () => {
+		const path = 'Books/Dune (a guide).md';
+		const { plugin, files } = start({ data: ready, files: { [path]: before } });
+		await plugin.onload();
+		plugin.setAutomatic(true);
+		await plugin.tick();
+		expect(files[path]).toBe(before);
+		expect(notices).toEqual([expect.stringContaining('1 book or article was skipped')]);
+		await plugin.import();
+		expect(files[path]).toBe(after);
+	});
+
+	it('writes nothing after the plugin was turned off', async () => {
+		const { plugin, written } = start({ data: ready });
+		await plugin.onload();
+		plugin.setAutomatic(true);
+		const running = plugin.tick();
+		plugin.onunload();
+		await running;
+		wait(20 * MINUTE);
+		await plugin.tick();
+		expect(written).toEqual([]);
+		expect(notices).toEqual([]);
+	});
+});
+
+describe('data.json changed by another device', () => {
+	it('takes the settings and keeps every imported ID', async () => {
+		const { plugin, disk } = start({ data: { ...saved, historyRead: true, imported: ['d1:mine'], notes: { d1: 'Books/A.md' } } });
+		await plugin.onload();
+		disk.saved = { ...disk.saved, booksFolder: 'Other', imported: ['d2:theirs'], notes: { d2: 'Books/B.md' }, historyRead: false };
+		await plugin.onExternalSettingsChange();
+		await plugin.save();
+		expect(disk.saved).toMatchObject({
+			booksFolder: 'Other',
+			historyRead: true,
+			imported: ['d1:mine', 'd2:theirs'],
+			notes: { d1: 'Books/A.md', d2: 'Books/B.md' },
+		});
+	});
+
+	it('ignores an empty file', async () => {
+		const { plugin, disk } = start({ data: saved });
+		await plugin.onload();
+		disk.saved = null as never;
+		await plugin.onExternalSettingsChange();
+		await plugin.save();
+		expect(disk.saved).toMatchObject(saved);
 	});
 });

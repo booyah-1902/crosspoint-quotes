@@ -6,6 +6,11 @@ const find = (title: string, ...names: string[]) => {
 	return match.path === null ? match.reason : match.path.slice(6, -3);
 };
 
+it('says whether the match is exact', () => {
+	expect(findNote('Dune', ['Books/A - Dune.md'])).toEqual({ path: 'Books/A - Dune.md', exact: true });
+	expect(findNote('It', ['Books/Getting It Done.md'])).toEqual({ path: 'Books/Getting It Done.md', exact: false });
+});
+
 describe('findNote', () => {
 	it.each([
 		['1984', ['George Orwell - 1984', 'Another'], 'George Orwell - 1984'],

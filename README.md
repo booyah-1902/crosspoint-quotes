@@ -2,7 +2,7 @@
 
 An Obsidian plugin that adds highlights from a CrossPoint reader to your own notes. It never edits, renames or removes what you wrote.
 
-**So far:** it adds quotes from books and Wallabag articles when you run a command. Automatic imports come later.
+**So far:** it adds quotes from books and Wallabag articles, by command or automatically.
 
 ## Set up
 
@@ -15,6 +15,16 @@ Needs Obsidian 1.11.4 or later, on a computer.
 5. If you used the `highlights.py` script, copy its `imported.json` into the plugin's folder. It is read once.
 6. Run **Preview new highlights** to see which note each quote would go to.
 7. Run **Import new highlights** to add them.
+
+## Automatic import
+
+Turn on **Import automatically on this device** in the settings. It is off by default, and each device has its own switch.
+
+- It checks when Obsidian starts, then every 15 minutes. Obsidian must be open, and the reader must have synced.
+- It waits while you're typing.
+- It only uses a book note whose name matches exactly (`Title` or `Author - Title`), or one you've imported into before.
+- It tells you when quotes were added. It shows a problem once, not every time.
+- **Turn it on for one device only.** Two devices adding to the same synced note can create conflict copies.
 
 ## Wallabag articles
 

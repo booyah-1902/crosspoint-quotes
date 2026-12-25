@@ -16,6 +16,8 @@ export interface BookPlan {
 	path: string | null;
 	/** True when the note doesn't exist yet. Only article notes are created. */
 	isNew: boolean;
+	/** False when the note's name only contains the title, so it could be another book. */
+	certain: boolean;
 	/** Why it is skipped. Empty when it isn't. */
 	reason: string;
 }
@@ -110,6 +112,7 @@ export function planImport(
 			highlights: group,
 			article,
 			isNew: false,
+			certain: true,
 		};
 
 		const remembered = state.notes[document];
@@ -123,13 +126,22 @@ export function planImport(
 		}
 
 		const match = findNote(title, candidates);
-		if (match.path !== null) return { ...plan, path: match.path, reason: '' };
+		if (match.path !== null) return { ...plan, path: match.path, certain: match.exact, reason: '' };
 		return {
 			...plan,
 			path: null,
 			reason: match.reason === 'several' ? 'More than one note matches this title' : 'No note matches this title',
 		};
 	});
+}
+
+/** Skips uncertain matches. For imports that nobody is watching. */
+export function onlyCertain(plans: BookPlan[]): BookPlan[] {
+	return plans.map((plan) =>
+		plan.path === null || plan.certain
+			? plan
+			: { ...plan, path: null, reason: 'Only part of the note’s name matches. Import it once yourself to confirm' },
+	);
 }
 
 /** Adds the quotes, one note at a time, and saves what was imported after each note. */
