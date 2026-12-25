@@ -67,6 +67,15 @@ export class QuotesSettingTab extends PluginSettingTab {
 			clean: cleanFolder,
 		});
 
+		new Setting(containerEl)
+			.setName('Import automatically on this device')
+			.setDesc(
+				'Checks when Obsidian starts, and then every 15 minutes. Turn this on for one device only. Two devices adding to the same note can create conflict copies.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.isAutomatic()).onChange((on) => this.plugin.setAutomatic(on)),
+			);
+
 		new Setting(containerEl).setName('Wallabag articles').setHeading();
 		this.addText('articlesFolder', 'Articles folder', 'New article notes are created here.', {
 			placeholder: 'Wallabag',

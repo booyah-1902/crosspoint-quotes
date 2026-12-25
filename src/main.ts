@@ -2,9 +2,10 @@ import { MarkdownView, normalizePath, Notice, Plugin, requestUrl } from 'obsidia
 import { ApiError, fetchHighlights, type Http } from './api';
 import { newArticleNote, readWallabagId } from './article-note';
 import { addIds, parseHistory } from './history';
-import { followRename, planImport, runImport, type BookPlan } from './importer';
+import { followRename, onlyCertain, planImport, runImport, type BookPlan, type ImportReport } from './importer';
 import { NoHistoryModal, ReportModal } from './modals';
-import { importReport, LIMIT_WARNING, previewReport } from './report';
+import { addedMessage, count, importReport, LIMIT_WARNING, previewReport } from './report';
+import { CHECK_EVERY_MS, isDue } from './schedule';
 import { QuotesSettingTab, readData } from './settings';
 import type { NoteInfo, PluginData } from './types';
 import { Wallabag } from './wallabag';
@@ -12,6 +13,8 @@ import { Wallabag } from './wallabag';
 /** Something the user has to fix first. The message is shown as it is. */
 class SetupError extends Error {}
 
+/** Kept in this device's local storage, so it never syncs. */
+const AUTOMATIC_KEY = 'crosspoint-quotes-automatic';
 const TIMEOUT_MS = 30_000;
 
 /** Gives up after a while, so an unreachable server can't block later imports. */
@@ -42,6 +45,12 @@ const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(r
 export default class CrossPointQuotes extends Plugin {
 	data!: PluginData;
 	private busy = false;
+	private unloaded = false;
+	private saving: Promise<void> = Promise.resolve();
+	private lastImport: number | null = null;
+	private lastTyped: number | null = null;
+	/** The last automatic problem shown, so the same one isn't shown every 15 minutes. */
+	private lastProblem = '';
 
 	async onload(): Promise<void> {
 		this.data = readData(await this.loadData());
@@ -56,10 +65,77 @@ export default class CrossPointQuotes extends Plugin {
 				void this.save();
 			}),
 		);
+		this.registerEvent(this.app.workspace.on('editor-change', () => (this.lastTyped = Date.now())));
+		this.registerInterval(window.setInterval(() => void this.tick(), CHECK_EVERY_MS));
+		this.app.workspace.onLayoutReady(() => void this.tick());
 	}
 
-	async save(): Promise<void> {
-		await this.saveData(this.data);
+	onunload(): void {
+		this.unloaded = true;
+	}
+
+	/** Saves one at a time, so an older save can't finish last. */
+	save(): Promise<void> {
+		this.saving = this.saving.catch(() => {}).then(() => this.saveData(this.data));
+		return this.saving;
+	}
+
+	/** Another device or program changed data.json. Takes its settings, but never forgets an imported highlight. */
+	async onExternalSettingsChange(): Promise<void> {
+		const { imported, historyRead, notes } = this.data;
+		const loaded: unknown = await this.loadData();
+		if (typeof loaded !== 'object' || loaded === null) return; // still being synced
+		const disk = readData(loaded);
+		Object.assign(this.data, disk, {
+			imported: addIds(addIds(imported, this.data.imported), disk.imported),
+			historyRead: historyRead || disk.historyRead,
+			notes: { ...notes, ...this.data.notes, ...disk.notes },
+		});
+	}
+
+	isAutomatic(): boolean {
+		return this.app.loadLocalStorage(AUTOMATIC_KEY) === true;
+	}
+
+	setAutomatic(on: boolean): void {
+		this.app.saveLocalStorage(AUTOMATIC_KEY, on ? true : null);
+	}
+
+	/** Runs every minute. Starts an automatic import when one is due. */
+	async tick(): Promise<void> {
+		if (this.unloaded || this.busy || !this.isAutomatic()) return;
+		if (!isDue(Date.now(), this.lastImport, this.lastTyped)) return;
+		this.busy = true;
+		this.lastImport = Date.now();
+		try {
+			this.showProblemOnce(await this.importQuietly());
+		} catch (error) {
+			const known = error instanceof ApiError || error instanceof SetupError;
+			this.showProblemOnce(known ? error.message : 'The automatic import went wrong. Run a preview to see what is left.');
+		} finally {
+			this.busy = false;
+		}
+	}
+
+	/** Imports without windows. Returns a problem to show, or an empty text. */
+	private async importQuietly(): Promise<string> {
+		const password = this.checkSettings();
+		// Starting without the history could bring back old quotes, so a person has to do it.
+		if (!this.data.historyRead) throw new SetupError('Automatic import is waiting. Run a preview or an import yourself first.');
+		const { plans, limitReached } = await this.plan(password);
+		const report = await this.runPlans(onlyCertain(plans));
+		const message = addedMessage(report);
+		if (message && !this.unloaded) new Notice(message);
+		if (report.stopped) return 'The automatic import stopped, because its list of highlights couldn’t be saved.';
+		const skipped = report.results.filter((result) => result.problem).length;
+		const problems = skipped > 0 ? [`${count(skipped, 'book or article was', 'books and articles were')} skipped. Run a preview to see why.`] : [];
+		if (limitReached) problems.push(LIMIT_WARNING);
+		return problems.join(' ');
+	}
+
+	private showProblemOnce(problem: string): void {
+		if (problem && problem !== this.lastProblem && !this.unloaded) new Notice(problem);
+		this.lastProblem = problem;
 	}
 
 	/** Shows what an import would do. Changes no notes. */
@@ -89,17 +165,21 @@ export default class CrossPointQuotes extends Plugin {
 				if (limitReached) new Notice(LIMIT_WARNING);
 				return;
 			}
-			const wallabag = new Wallabag(this.wallabagLogin(), http);
-			const report = await runImport(plans, this.data, {
-				newArticle: async (article, highlightedAt) => {
-					this.checkWallabagSettings();
-					return newArticleNote(article, await wallabag.entry(article.id), highlightedAt);
-				},
-				create: (path, text) => this.createNote(path, text),
-				process: (path, change) => this.changeNote(path, change),
-				save: () => this.save(),
-			});
+			const report = await this.runPlans(plans);
 			new ReportModal(this.app, importReport(report, limitReached)).open();
+		});
+	}
+
+	private runPlans(plans: BookPlan[]): Promise<ImportReport> {
+		const wallabag = new Wallabag(this.wallabagLogin(), http);
+		return runImport(plans, this.data, {
+			newArticle: async (article, highlightedAt) => {
+				this.checkWallabagSettings();
+				return newArticleNote(article, await wallabag.entry(article.id), highlightedAt);
+			},
+			create: (path, text) => this.createNote(path, text),
+			process: (path, change) => this.changeNote(path, change),
+			save: () => this.save(),
 		});
 	}
 
@@ -201,7 +281,13 @@ export default class CrossPointQuotes extends Plugin {
 		);
 	}
 
+	/** After a reload, the new copy of the plugin takes over. This one must not write any more notes. */
+	private stopIfUnloaded(): void {
+		if (this.unloaded) throw new Error('The plugin was turned off');
+	}
+
 	private async createNote(path: string, text: string): Promise<void> {
+		this.stopIfUnloaded();
 		const folder = path.slice(0, Math.max(0, path.lastIndexOf('/')));
 		if (folder && !this.app.vault.getFolderByPath(folder)) await this.app.vault.createFolder(folder);
 		await this.app.vault.create(path, text);
@@ -214,6 +300,7 @@ export default class CrossPointQuotes extends Plugin {
 		for (const leaf of this.app.workspace.getLeavesOfType('markdown')) {
 			if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path) await leaf.view.save();
 		}
+		this.stopIfUnloaded();
 		await this.app.vault.process(file, change);
 	}
 }

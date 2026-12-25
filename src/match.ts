@@ -1,4 +1,5 @@
-export type Match = { path: string } | { path: null; reason: 'none' | 'several' };
+/** `exact` is false when the note's name only contains the title. */
+export type Match = { path: string; exact: boolean } | { path: null; reason: 'none' | 'several' };
 
 /** Lower case, without accents or punctuation, so "Napoléon" and "napoleon" are equal. */
 function plain(text: string): string {
@@ -22,7 +23,7 @@ export function findNote(title: string, paths: string[]): Match {
 		if (!wanted) continue;
 		const exact = notes.filter((note) => note.name === wanted || note.titleOnly === wanted);
 		const hits = exact.length > 0 ? exact : notes.filter((note) => ` ${note.name} `.includes(` ${wanted} `));
-		if (hits.length === 1) return { path: hits[0]!.path };
+		if (hits.length === 1) return { path: hits[0]!.path, exact: exact.length > 0 };
 		if (hits.length > 1) return { path: null, reason: 'several' };
 	}
 	return { path: null, reason: 'none' };

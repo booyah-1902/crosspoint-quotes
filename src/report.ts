@@ -11,7 +11,7 @@ export interface Report {
 export const LIMIT_WARNING =
 	'The server returned its maximum of 5000 highlights. Older ones that were never imported may be missing.';
 
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+export const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 function short(text: string): string {
 	const line = text.trim().replace(/\s+/g, ' ');
@@ -36,6 +36,16 @@ export function previewReport(plans: BookPlan[], limitReached: boolean, historyM
 			quotes: plan.highlights.map(({ text, note }) => short(text) + (note.trim() ? ` (note: ${short(note)})` : '')),
 		})),
 	};
+}
+
+/** One line for an automatic import, or an empty text when nothing was added. */
+export function addedMessage({ results }: ImportReport): string {
+	const changed = results.filter((result) => result.added > 0);
+	const added = changed.reduce((sum, result) => sum + result.added, 0);
+	if (added === 0) return '';
+	const names = changed.slice(0, 3).map((result) => result.plan.title);
+	if (changed.length > 3) names.push(`${changed.length - 3} more`);
+	return `${count(added, 'quote', 'quotes')} added to ${names.join(', ')}.`;
 }
 
 export function importReport({ results, stopped }: ImportReport, limitReached: boolean): Report {
