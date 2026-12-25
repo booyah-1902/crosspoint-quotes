@@ -17,8 +17,8 @@ export interface HttpResponse {
 	headers: Record<string, string>;
 }
 
-/** Sends a GET request. Throws only when there is no answer at all. */
-export type Http = (url: string, headers: Record<string, string>) => Promise<HttpResponse>;
+/** Sends a GET request, or a POST request when there is a body. Throws only when there is no answer at all. */
+export type Http = (url: string, headers: Record<string, string>, body?: string) => Promise<HttpResponse>;
 export type Sleep = (ms: number) => Promise<void>;
 
 /** An error whose message is safe and useful to show. It never contains a password or its MD5. */

@@ -2,7 +2,7 @@
 
 An Obsidian plugin that adds highlights from a CrossPoint reader to your own notes. It never edits, renames or removes what you wrote.
 
-**So far:** it adds book quotes when you run a command. Wallabag articles and automatic imports come later.
+**So far:** it adds quotes from books and Wallabag articles when you run a command. Automatic imports come later.
 
 ## Set up
 
@@ -16,20 +16,33 @@ Needs Obsidian 1.11.4 or later, on a computer.
 6. Run **Preview new highlights** to see which note each quote would go to.
 7. Run **Import new highlights** to add them.
 
+## Wallabag articles
+
+Articles are recognised by their file name on the reader: `WB <id> - <title>.epub`. Set that name in the reader's Wallabag plugin.
+
+1. Enter an articles folder, and your Wallabag address with `http://` or `https://`.
+2. In Wallabag, open **API clients management** and create a client. Enter its ID, and store its secret and your password as secrets.
+3. Press **Check connection**.
+
+An article's quotes go to the note with the same `wallabag_id`, or the same name. If there is none, a new note is created. An existing note's properties are never changed.
+
 ## What it does to a note
 
 - It adds quotes at the end of the `Highlights` section, as `4. "Quote"`. A note without that heading gets one at the end.
 - If the highlight has a note in CrossPoint Sync, it goes on an indented line under the quote. This happens only when the quote is added. Later changes to that note are ignored.
 - It fills the empty numbers at the very end of the section.
-- It changes nothing else, and never creates, renames or deletes a book note.
+- It changes nothing else, and never creates, renames or deletes a book note. Only article notes are created.
 - A book is skipped when no note, or more than one, matches its title.
 - A quote you delete from a note isn't added again.
 
 ## What it contacts
 
-Only the CrossPoint Sync server in the settings. It sends your username and the MD5 of your password, which is how CrossPoint Sync signs in. It sends nothing from your vault.
+- **CrossPoint Sync**, at the address in the settings. It sends your username and the MD5 of your password, which is how CrossPoint Sync signs in.
+- **Your Wallabag server**, only to create an article note or when you press **Check connection**. It signs in and reads that article.
 
-Your password stays in Obsidian's secret storage. The plugin's `data.json` holds your settings, the secret's name, the IDs of imported highlights and the paths of their notes.
+It sends nothing from your vault.
+
+Passwords and the client secret stay in Obsidian's secret storage. The plugin's `data.json` holds your settings, the secrets' names, the IDs of imported highlights and the paths of their notes.
 
 ## Limit
 

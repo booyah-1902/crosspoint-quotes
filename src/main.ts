@@ -1,17 +1,32 @@
 import { MarkdownView, normalizePath, Notice, Plugin, requestUrl } from 'obsidian';
 import { ApiError, fetchHighlights, type Http } from './api';
+import { newArticleNote, readWallabagId } from './article-note';
 import { addIds, parseHistory } from './history';
 import { followRename, planImport, runImport, type BookPlan } from './importer';
 import { NoHistoryModal, ReportModal } from './modals';
 import { importReport, LIMIT_WARNING, previewReport } from './report';
 import { QuotesSettingTab, readData } from './settings';
-import type { PluginData } from './types';
+import type { NoteInfo, PluginData } from './types';
+import { Wallabag } from './wallabag';
 
 /** Something the user has to fix first. The message is shown as it is. */
 class SetupError extends Error {}
 
-const http: Http = async (url, headers) => {
-	const response = await requestUrl({ url, headers, throw: false });
+const TIMEOUT_MS = 30_000;
+
+/** Gives up after a while, so an unreachable server can't block later imports. */
+function withTimeout<T>(work: Promise<T>): Promise<T> {
+	let timer = 0;
+	const timeout = new Promise<never>((_, reject) => {
+		timer = window.setTimeout(() => reject(new Error('Timed out')), TIMEOUT_MS);
+	});
+	return Promise.race([work, timeout]).finally(() => window.clearTimeout(timer));
+}
+
+const http: Http = async (url, headers, body) => {
+	const { 'Content-Type': contentType, ...others } = headers;
+	const post = body === undefined ? {} : { method: 'POST', body, contentType };
+	const response = await withTimeout(requestUrl({ url, headers: others, ...post, throw: false }));
 	let json: unknown = null;
 	try {
 		json = response.json;
@@ -74,12 +89,46 @@ export default class CrossPointQuotes extends Plugin {
 				if (limitReached) new Notice(LIMIT_WARNING);
 				return;
 			}
+			const wallabag = new Wallabag(this.wallabagLogin(), http);
 			const report = await runImport(plans, this.data, {
+				newArticle: async (article, highlightedAt) => {
+					this.checkWallabagSettings();
+					return newArticleNote(article, await wallabag.entry(article.id), highlightedAt);
+				},
+				create: (path, text) => this.createNote(path, text),
 				process: (path, change) => this.changeNote(path, change),
 				save: () => this.save(),
 			});
 			new ReportModal(this.app, importReport(report, limitReached)).open();
 		});
+	}
+
+	/** Checks the Wallabag address and sign-in, and shows the result. */
+	async checkWallabag(): Promise<void> {
+		try {
+			this.checkWallabagSettings();
+			const version = await new Wallabag(this.wallabagLogin(), http).check();
+			new Notice(`Connected to Wallabag ${version}. Signed in.`);
+		} catch (error) {
+			new Notice(error instanceof ApiError ? error.message : 'Something went wrong. Nothing was changed.');
+		}
+	}
+
+	private wallabagLogin() {
+		const secret = (name: string) => (name ? (this.app.secretStorage.getSecret(name) ?? '') : '');
+		return {
+			url: this.data.wallabagUrl,
+			clientId: this.data.wallabagClientId,
+			clientSecret: secret(this.data.wallabagClientSecretSecret),
+			username: this.data.wallabagUsername,
+			password: secret(this.data.wallabagPasswordSecret),
+		};
+	}
+
+	private checkWallabagSettings(): void {
+		if (Object.values(this.wallabagLogin()).some((value) => !value)) {
+			throw new ApiError('Fill in all the Wallabag settings of this plugin first');
+		}
 	}
 
 	/** Runs one job at a time and turns errors into messages. */
@@ -136,8 +185,26 @@ export default class CrossPointQuotes extends Plugin {
 
 	private async plan(password: string): Promise<{ plans: BookPlan[]; limitReached: boolean }> {
 		const { books, highlights, limitReached } = await fetchHighlights(this.data, password, http, sleep);
-		const paths = this.app.vault.getMarkdownFiles().map((file) => file.path);
-		return { plans: planImport(books, highlights, this.data, this.data.booksFolder, paths), limitReached };
+		return { plans: planImport(books, highlights, this.data, this.data, await this.listNotes()), limitReached };
+	}
+
+	private listNotes(): Promise<NoteInfo[]> {
+		return Promise.all(
+			this.app.vault.getMarkdownFiles().map(async (file) => {
+				const cache = this.app.metadataCache.getFileCache(file);
+				// Obsidian may still be indexing. Missing an ID here could create a note twice.
+				if (!cache) return { path: file.path, wallabagId: readWallabagId(await this.app.vault.cachedRead(file)) };
+				const id: unknown = cache.frontmatter?.wallabag_id;
+				const known = typeof id === 'number' || typeof id === 'string' ? String(id).trim() : '';
+				return { path: file.path, wallabagId: known || null };
+			}),
+		);
+	}
+
+	private async createNote(path: string, text: string): Promise<void> {
+		const folder = path.slice(0, Math.max(0, path.lastIndexOf('/')));
+		if (folder && !this.app.vault.getFolderByPath(folder)) await this.app.vault.createFolder(folder);
+		await this.app.vault.create(path, text);
 	}
 
 	private async changeNote(path: string, change: (text: string) => string): Promise<void> {

@@ -23,7 +23,7 @@ export function previewReport(plans: BookPlan[], limitReached: boolean, historyM
 	const intro = [
 		total === 0
 			? 'No new highlights.'
-			: `${count(total, 'new highlight', 'new highlights')} in ${count(plans.length, 'book', 'books')}. Your notes weren’t changed.`,
+			: `${count(total, 'new highlight', 'new highlights')} in ${count(plans.length, 'book or article', 'books and articles')}. Your notes weren’t changed.`,
 	];
 	if (historyMissing) intro.push('There is no imported.json in the plugin’s folder, so every highlight is shown as new.');
 	if (limitReached) intro.push(LIMIT_WARNING);
@@ -31,8 +31,8 @@ export function previewReport(plans: BookPlan[], limitReached: boolean, historyM
 		title: 'New highlights',
 		intro,
 		sections: plans.map((plan) => ({
-			heading: `${plan.title} (${plan.highlights.length})`,
-			detail: plan.path === null ? `Skipped: ${plan.reason}.` : `Goes to: ${plan.path}`,
+			heading: `${plan.article ? 'Article: ' : ''}${plan.title} (${plan.highlights.length})`,
+			detail: plan.path === null ? `Skipped: ${plan.reason}.` : `Goes to${plan.isNew ? ' a new note' : ''}: ${plan.path}`,
 			quotes: plan.highlights.map(({ text, note }) => short(text) + (note.trim() ? ` (note: ${short(note)})` : '')),
 		})),
 	};
