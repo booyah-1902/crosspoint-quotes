@@ -43,9 +43,11 @@ export interface ImportState {
 	historyRead: boolean;
 	/** "document:id" of every highlight already handled. IDs are only ever added. */
 	imported: string[];
+	/** "document:id" of article highlights that still have to be sent to Wallabag. */
+	wallabagQueue: string[];
 	/** Which note belongs to which document. */
 	notes: Record<string, string>;
 }
 
 /** Everything in data.json, which can end up on GitHub. No secrets here. */
-export type PluginData = Settings & ImportState;
+export type PluginData = Settings & ImportState & { sendToWallabag: boolean };

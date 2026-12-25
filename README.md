@@ -34,6 +34,17 @@ Articles are recognised by their file name on the reader: `WB <id> - <title>.epu
 2. In Wallabag, open **API clients management** and create a client. Enter its ID, and store its secret and your password as secrets.
 3. Press **Check connection**.
 
+### Send highlights to Wallabag
+
+Off by default. When **Send highlights to Wallabag** is on, words you highlight on the reader are also marked in the article on Wallabag.
+
+- Only highlights imported after you turn it on are sent.
+- A highlight is sent only when its words appear exactly once in the article. Otherwise the plugin tells you and skips it.
+- It checks what Wallabag already has, so nothing is sent twice. One you delete in Wallabag doesn't come back.
+- Notes you wrote on a highlight are not sent.
+
+### Article notes
+
 An article's quotes go to the note with the same `wallabag_id`, or the same name. If there is none, a new note is created. An existing note's properties are never changed.
 
 ## What it does to a note
@@ -48,7 +59,7 @@ An article's quotes go to the note with the same `wallabag_id`, or the same name
 ## What it contacts
 
 - **CrossPoint Sync**, at the address in the settings. It sends your username and the MD5 of your password, which is how CrossPoint Sync signs in.
-- **Your Wallabag server**, only to create an article note or when you press **Check connection**. It signs in and reads that article.
+- **Your Wallabag server**, only to create an article note, when you press **Check connection**, or to send highlights if you turned that on. It signs in, reads that article and its highlights, and adds new ones.
 
 It sends nothing from your vault.
 

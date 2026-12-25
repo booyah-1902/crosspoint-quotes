@@ -12,7 +12,7 @@ const books = new Map([
 const FOLDERS = { booksFolder: 'Books', articlesFolder: 'Articles' };
 const infos = (paths: string[]): NoteInfo[] => paths.map((path) => ({ path, wallabagId: null }));
 const mark = (document: string, id: string, createdAt = 1): Highlight => ({ document, id, text: `Quote ${id}`, note: '', createdAt });
-const fresh = (): ImportState => ({ historyRead: true, imported: [], notes: {} });
+const fresh = (): ImportState => ({ historyRead: true, imported: [], wallabagQueue: [], notes: {} });
 
 function vault(files: Record<string, string>) {
 	const saves: string[] = [];
@@ -216,5 +216,16 @@ describe('articles', () => {
 		await runImport(planImport(shelf, [mark('a1', 'q1', 1), mark('a1b', 'q3', 3)], state, FOLDERS, []), state, { ...good, newArticle });
 		expect(state.imported).toEqual(['a1b:q3']);
 		expect(v.files['Articles/Same title.md']).toContain('1. "Quote q3"');
+	});
+
+	it('queues only article highlights, and only when asked to', async () => {
+		for (const send of [true, false]) {
+			const state = fresh();
+			const v = vault({ 'Books/Emma.md': '' });
+			const plans = planImport(new Map([...shelf, ...books]), [mark('a1', 'q'), mark('d2', 'b', 2)], state, FOLDERS, infos(Object.keys(v.files)));
+			await runImport(plans, state, v.store(state), send);
+			expect(state.wallabagQueue).toEqual(send ? ['a1:q'] : []);
+			expect(state.imported).toHaveLength(2);
+		}
 	});
 });

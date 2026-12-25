@@ -1,4 +1,5 @@
 import { ApiError, type Http, type HttpResponse } from './api';
+import type { Position } from './position';
 
 export interface WallabagLogin {
 	url: string;
@@ -54,6 +55,27 @@ export class Wallabag {
 			throw new ApiError('Wallabag sent an answer this plugin doesn’t understand');
 		}
 		return response.json;
+	}
+
+	/** Reads the quotes that are already highlighted in an article. */
+	async quotes(id: string): Promise<string[]> {
+		const response = await this.get(`/api/annotations/${id}.json`);
+		if (response.status !== 200) throw new ApiError(`Wallabag returned error ${response.status}`);
+		const rows: unknown = isRecord(response.json) ? response.json.rows : null;
+		if (!Array.isArray(rows) || !rows.every(isRecord)) {
+			throw new ApiError('Wallabag sent an answer this plugin doesn’t understand');
+		}
+		return rows.map((row) => (typeof row.quote === 'string' ? row.quote : ''));
+	}
+
+	/** Adds a highlight to an article. Returns false when Wallabag refuses this highlight. */
+	async addHighlight(id: string, quote: string, position: Position): Promise<boolean> {
+		const headers = { Authorization: `Bearer ${await this.signIn()}`, 'Content-Type': 'application/json' };
+		const body = JSON.stringify({ text: '', quote, ranges: [position] });
+		const response = await this.send(`/api/annotations/${id}.json`, headers, body);
+		if (response.status === 400) return false;
+		if (response.status !== 200) throw new ApiError(`Wallabag returned error ${response.status}`);
+		return true;
 	}
 
 	private async get(path: string): Promise<HttpResponse> {
