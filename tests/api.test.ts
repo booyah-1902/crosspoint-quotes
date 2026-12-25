@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { ApiError, fetchHighlights, normalizeServerUrl, type HttpResponse } from '../src/api';
 import { md5 } from '../src/md5';
+import type { Settings } from '../src/types';
 
 const PASSWORD = 'invented-password';
-const settings = { serverUrl: 'https://sync.example/', username: 'reader', passwordSecret: 'my-secret', booksFolder: 'Books' };
+const settings = { serverUrl: 'https://sync.example/', username: 'reader', passwordSecret: 'my-secret', booksFolder: 'Books' } as Settings;
 
 const reply = (json: unknown, status = 200, headers = {}): HttpResponse => ({ status, json, headers });
 const clip = (n: number) => ({ document: 'd1', id: `id${n}`, text: `Quote ${n}`, created_at: n });

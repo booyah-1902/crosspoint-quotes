@@ -1,7 +1,7 @@
 /** A small stand-in for the parts of Obsidian the plugin uses. */
 export const notices: string[] = [];
 export const modals: Modal[] = [];
-export const network = { handler: (_: { url: string; headers: Record<string, string> }): unknown => null };
+export const network = { handler: (_: { url: string; headers: Record<string, string>; body?: string }): unknown => null };
 
 export class Notice {
 	constructor(message: string) {
@@ -92,4 +92,4 @@ export class MarkdownView {
 export class PluginSettingTab {}
 export class SecretComponent {}
 export const normalizePath = (path: string) => path.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/|\/$/g, '');
-export const requestUrl = async (request: { url: string; headers: Record<string, string> }) => network.handler(request);
+export const requestUrl = async (request: { url: string; headers: Record<string, string>; body?: string }) => network.handler(request);

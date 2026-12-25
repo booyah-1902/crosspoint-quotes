@@ -7,6 +7,12 @@ export const DEFAULT_SETTINGS: Settings = {
 	username: '',
 	passwordSecret: '',
 	booksFolder: '',
+	articlesFolder: '',
+	wallabagUrl: '',
+	wallabagClientId: '',
+	wallabagUsername: '',
+	wallabagClientSecretSecret: '',
+	wallabagPasswordSecret: '',
 };
 
 /** Keeps only the fields we know, so nothing unexpected is saved back to data.json. */
@@ -23,12 +29,20 @@ export function readData(data: unknown): PluginData {
 		username: text('username'),
 		passwordSecret: text('passwordSecret'),
 		booksFolder: text('booksFolder'),
+		articlesFolder: text('articlesFolder'),
+		wallabagUrl: text('wallabagUrl'),
+		wallabagClientId: text('wallabagClientId'),
+		wallabagUsername: text('wallabagUsername'),
+		wallabagClientSecretSecret: text('wallabagClientSecretSecret'),
+		wallabagPasswordSecret: text('wallabagPasswordSecret'),
 		// Without a usable list, the history has to be read again.
 		historyRead: saved.historyRead === true && imported !== null,
 		imported: imported ?? [],
 		notes: Object.fromEntries(notes.filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
 	};
 }
+
+const cleanFolder = (value: string) => (value ? normalizePath(value) : '');
 
 export class QuotesSettingTab extends PluginSettingTab {
 	constructor(
@@ -40,53 +54,73 @@ export class QuotesSettingTab extends PluginSettingTab {
 
 	display(): void {
 		const { containerEl } = this;
-		const settings = this.plugin.data;
 		containerEl.empty();
 
+		this.addText('serverUrl', 'Server', 'Change this only if you run your own CrossPoint Sync server.', {
+			placeholder: DEFAULT_SETTINGS.serverUrl,
+			clean: (value) => value || DEFAULT_SETTINGS.serverUrl,
+		});
+		this.addText('username', 'Username', 'Your CrossPoint Sync username.');
+		this.addSecret('passwordSecret', 'Password', 'your CrossPoint Sync password');
+		this.addText('booksFolder', 'Books folder', 'Your book notes. Quotes are only added to notes that already exist.', {
+			placeholder: 'Goodreads',
+			clean: cleanFolder,
+		});
+
+		new Setting(containerEl).setName('Wallabag articles').setHeading();
+		this.addText('articlesFolder', 'Articles folder', 'New article notes are created here.', {
+			placeholder: 'Wallabag',
+			clean: cleanFolder,
+		});
+		this.addText('wallabagUrl', 'Address', 'Use the server’s Tailscale address, including the port.', {
+			placeholder: 'http://server:8082',
+		});
+		this.addText('wallabagClientId', 'Client ID', 'In Wallabag, open API clients management.');
+		this.addSecret('wallabagClientSecretSecret', 'Client secret', 'the client secret');
+		this.addText('wallabagUsername', 'Username', 'Your Wallabag username.');
+		this.addSecret('wallabagPasswordSecret', 'Password', 'your Wallabag password');
 		new Setting(containerEl)
-			.setName('Server')
-			.setDesc('Change this only if you run your own CrossPoint Sync server.')
+			.setName('Connection')
+			.setDesc('Reads the server’s version and signs in. Changes nothing.')
+			.addButton((button) =>
+				button.setButtonText('Check connection').onClick(async () => {
+					button.setDisabled(true);
+					await this.plugin.checkWallabag();
+					button.setDisabled(false);
+				}),
+			);
+	}
+
+	private addText(
+		key: keyof Settings,
+		name: string,
+		desc: string,
+		options: { placeholder?: string; clean?: (value: string) => string } = {},
+	): void {
+		new Setting(this.containerEl)
+			.setName(name)
+			.setDesc(desc)
 			.addText((text) =>
 				text
-					.setPlaceholder(DEFAULT_SETTINGS.serverUrl)
-					.setValue(settings.serverUrl)
+					.setPlaceholder(options.placeholder ?? '')
+					.setValue(this.plugin.data[key])
 					.onChange(async (value) => {
-						settings.serverUrl = value.trim() || DEFAULT_SETTINGS.serverUrl;
+						this.plugin.data[key] = options.clean ? options.clean(value.trim()) : value.trim();
 						await this.plugin.save();
 					}),
 			);
+	}
 
-		new Setting(containerEl)
-			.setName('Username')
-			.setDesc('Your CrossPoint Sync username.')
-			.addText((text) =>
-				text.setValue(settings.username).onChange(async (value) => {
-					settings.username = value.trim();
-					await this.plugin.save();
-				}),
-			);
-
-		new Setting(containerEl)
-			.setName('Password')
-			.setDesc('Choose or create a secret that holds your CrossPoint Sync password. It stays on this device.')
+	/** Saves only the secret's name. The secret itself stays in Obsidian's SecretStorage. */
+	private addSecret(key: keyof Settings, name: string, what: string): void {
+		new Setting(this.containerEl)
+			.setName(name)
+			.setDesc(`Choose or create a secret that holds ${what}. It stays on this device.`)
 			.addComponent((el) =>
-				new SecretComponent(this.app, el).setValue(settings.passwordSecret).onChange(async (name) => {
-					settings.passwordSecret = name ?? '';
+				new SecretComponent(this.app, el).setValue(this.plugin.data[key]).onChange(async (secret) => {
+					this.plugin.data[key] = secret ?? '';
 					await this.plugin.save();
 				}),
-			);
-
-		new Setting(containerEl)
-			.setName('Books folder')
-			.setDesc('The folder with your book notes. Quotes are only added to notes that already exist.')
-			.addText((text) =>
-				text
-					.setPlaceholder('Goodreads')
-					.setValue(settings.booksFolder)
-					.onChange(async (value) => {
-						settings.booksFolder = value.trim() ? normalizePath(value.trim()) : '';
-						await this.plugin.save();
-					}),
 			);
 	}
 }

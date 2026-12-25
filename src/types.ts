@@ -21,6 +21,20 @@ export interface Settings {
 	passwordSecret: string;
 	/** Only notes in this folder can match a book. */
 	booksFolder: string;
+	/** New article notes are created in this folder. */
+	articlesFolder: string;
+	wallabagUrl: string;
+	wallabagClientId: string;
+	wallabagUsername: string;
+	/** Names of secrets, like passwordSecret. */
+	wallabagClientSecretSecret: string;
+	wallabagPasswordSecret: string;
+}
+
+/** A note in the vault. `wallabagId` is null when it isn't an article note. */
+export interface NoteInfo {
+	path: string;
+	wallabagId: string | null;
 }
 
 /** What has been imported so far. */

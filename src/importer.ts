@@ -1,15 +1,21 @@
+import { ApiError } from './api';
 import { appendQuotes, type AppendResult } from './append';
+import { articleFrom, noteName, type Article } from './article-note';
 import { addIds, keyOf, onlyNew } from './history';
 import { findNote } from './match';
-import type { Book, Highlight, ImportState } from './types';
+import type { Book, Highlight, ImportState, NoteInfo } from './types';
 
 /** The new highlights of one book, and the note they belong to. */
 export interface BookPlan {
 	document: string;
 	title: string;
 	highlights: Highlight[];
+	/** Set for a Wallabag article. */
+	article: Article | null;
 	/** The note's path, or null when the book is skipped. */
 	path: string | null;
+	/** True when the note doesn't exist yet. Only article notes are created. */
+	isNew: boolean;
 	/** Why it is skipped. Empty when it isn't. */
 	reason: string;
 }
@@ -31,14 +37,43 @@ export interface ImportReport {
 export interface NoteStore {
 	/** Changes one note in a single step. `change` returns the new text. */
 	process(path: string, change: (text: string) => string): Promise<void>;
+	/** The text of a new article note, without quotes. */
+	newArticle(article: Article, highlightedAt: number): Promise<string>;
+	/** Creates a note. Fails when it already exists. */
+	create(path: string, text: string): Promise<void>;
 	/** Saves the import state. */
 	save(): Promise<void>;
 }
 
-const ARTICLE = /^WB \d+ - .+\.epub$/i;
-
 function inFolder(path: string, folder: string): boolean {
-	return folder === '' || folder === '/' || path.startsWith(`${folder}/`);
+	return folder === '/' || path.startsWith(`${folder}/`);
+}
+
+const nameOf = (path: string) => path.replace(/^.*\//, '').replace(/\.md$/i, '').toLowerCase();
+
+/** Finds an article's note by its Wallabag ID, then by name. Otherwise picks the path for a new one. */
+function findArticleNote(article: Article, folder: string, notes: NoteInfo[]): Pick<BookPlan, 'path' | 'isNew' | 'reason'> {
+	const sameId = notes.filter((note) => note.wallabagId === article.id);
+	const inArticles = sameId.filter((note) => inFolder(note.path, folder));
+	const hits = inArticles.length > 0 ? inArticles : sameId;
+	if (hits.length === 1) return { path: hits[0]!.path, isNew: false, reason: '' };
+	if (hits.length > 1) return { path: null, isNew: false, reason: 'More than one note has this article’s Wallabag ID' };
+	if (!folder) return { path: null, isNew: false, reason: 'Add an articles folder in the plugin’s settings' };
+
+	const name = noteName(article);
+	const sameName = notes.filter(
+		(note) => inFolder(note.path, folder) && [name, article.title].some((n) => n.toLowerCase() === nameOf(note.path)),
+	);
+	const withoutId = sameName.filter((note) => note.wallabagId === null);
+	if (withoutId.length === 1) return { path: withoutId[0]!.path, isNew: false, reason: '' };
+	if (withoutId.length > 1) return { path: null, isNew: false, reason: 'More than one note has this article’s title' };
+
+	// A note with this name belongs to another article.
+	const path = `${folder === '/' ? '' : `${folder}/`}${name}${sameName.length > 0 ? ` (WB ${article.id})` : ''}.md`;
+	if (notes.some((note) => note.path.toLowerCase() === path.toLowerCase())) {
+		return { path: null, isNew: false, reason: 'Another note already uses the name for this article' };
+	}
+	return { path, isNew: true, reason: '' };
 }
 
 /** Decides which note each new highlight goes to. Changes nothing. */
@@ -46,8 +81,8 @@ export function planImport(
 	books: Map<string, Book>,
 	highlights: Highlight[],
 	state: ImportState,
-	booksFolder: string,
-	allPaths: string[],
+	folders: { booksFolder: string; articlesFolder: string },
+	allNotes: NoteInfo[],
 ): BookPlan[] {
 	const groups = new Map<string, Highlight[]>();
 	for (const highlight of onlyNew(highlights, state.imported).sort((a, b) => a.createdAt - b.createdAt)) {
@@ -56,18 +91,36 @@ export function planImport(
 		else groups.set(highlight.document, [highlight]);
 	}
 
-	const existing = new Set(allPaths);
-	const candidates = allPaths.filter((path) => inFolder(path, booksFolder));
+	const { booksFolder, articlesFolder } = folders;
+	const existing = new Set(allNotes.map((note) => note.path));
+	// Article notes never match as books, unless the books live inside the articles folder.
+	const separate = articlesFolder !== '' && booksFolder !== articlesFolder && !inFolder(booksFolder, articlesFolder);
+	const candidates = allNotes
+		.filter(({ path, wallabagId }) => wallabagId === null && inFolder(path, booksFolder))
+		.filter(({ path }) => !separate || !inFolder(path, articlesFolder))
+		.map(({ path }) => path);
+	const notes = [...allNotes];
 	return [...groups].map(([document, group]): BookPlan => {
 		const filename = books.get(document)?.filename ?? '';
-		const title = books.get(document)?.title.trim() || filename.replace(/(.)\.[^.]*$/, '$1').trim();
-		const plan = { document, title: title || `Unknown book (${document.slice(0, 6)})`, highlights: group };
+		const article = articleFrom(filename);
+		const title = article?.title ?? (books.get(document)?.title.trim() || filename.replace(/(.)\.[^.]*$/, '$1').trim());
+		const plan = {
+			document,
+			title: title || `Unknown book (${document.slice(0, 6)})`,
+			highlights: group,
+			article,
+			isNew: false,
+		};
 
-		if (ARTICLE.test(filename)) {
-			return { ...plan, title: filename.slice(0, -5), path: null, reason: 'Wallabag articles come in a later version' };
-		}
 		const remembered = state.notes[document];
 		if (typeof remembered === 'string' && existing.has(remembered)) return { ...plan, path: remembered, reason: '' };
+
+		if (article) {
+			const target = findArticleNote(article, articlesFolder, notes);
+			// The next article in this list must see the note this one is going to create.
+			if (target.isNew) notes.push({ path: target.path!, wallabagId: article.id });
+			return { ...plan, ...target };
+		}
 
 		const match = findNote(title, candidates);
 		if (match.path !== null) return { ...plan, path: match.path, reason: '' };
@@ -82,6 +135,7 @@ export function planImport(
 /** Adds the quotes, one note at a time, and saves what was imported after each note. */
 export async function runImport(plans: BookPlan[], state: ImportState, store: NoteStore): Promise<ImportReport> {
 	const results: BookResult[] = [];
+	const toCreate = new Set(plans.filter((plan) => plan.isNew).map((plan) => plan.path));
 	for (const plan of plans) {
 		const result: BookResult = { plan, added: 0, alreadyThere: 0, problem: plan.reason };
 		results.push(result);
@@ -89,15 +143,26 @@ export async function runImport(plans: BookPlan[], state: ImportState, store: No
 
 		let outcome: AppendResult | null = null;
 		try {
-			await store.process(plan.path, (text) => {
+			if (plan.article && toCreate.has(plan.path)) {
+				// The note is created with its quotes in one step, so it's never left half done.
+				const text = await store.newArticle(plan.article, plan.highlights[0]!.createdAt);
 				outcome = appendQuotes(text, plan.highlights);
-				return outcome?.text ?? text;
-			});
-		} catch {
-			result.problem = 'The note couldn’t be changed. It will be tried again next time';
+				if (outcome) await store.create(plan.path, outcome.text);
+				toCreate.delete(plan.path);
+			} else {
+				await store.process(plan.path, (text) => {
+					outcome = appendQuotes(text, plan.highlights);
+					return outcome?.text ?? text;
+				});
+			}
+		} catch (error) {
+			result.problem =
+				error instanceof ApiError
+					? error.message.replace(/\.$/, '')
+					: 'The note couldn’t be changed. It will be tried again next time';
 			continue;
 		}
-		const done = outcome as AppendResult | null;
+		const done = outcome;
 		if (!done) {
 			result.problem = 'The note has a code block that is never closed';
 			continue;

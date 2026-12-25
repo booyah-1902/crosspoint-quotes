@@ -6,6 +6,15 @@ import { MarkdownView, modals, network, notices } from './obsidian-stub';
 
 const PASSWORD = 'invented-password';
 const saved = { serverUrl: 'https://sync.example', username: 'reader', passwordSecret: 'my-secret', booksFolder: 'Books' };
+const wallabagSettings = {
+	articlesFolder: 'Articles',
+	wallabagUrl: 'http://wallabag.example:8082/',
+	wallabagClientId: 'client',
+	wallabagUsername: 'reader',
+	wallabagClientSecretSecret: 'wb-client',
+	wallabagPasswordSecret: 'wb-password',
+};
+const noWallabag = Object.fromEntries(Object.keys(wallabagSettings).map((key) => [key, '']));
 const HISTORY = '.obsidian/plugins/crosspoint-quotes/imported.json';
 const NOTE = 'Books/A - Dune.md';
 const before = '---\nRating: 5\n---\n## Highlights\n1. "Old"\nMy thought\n2.\n';
@@ -15,16 +24,25 @@ const after = '---\nRating: 5\n---\n## Highlights\n1. "Old"\nMy thought\n2. "New
 function start(options: { data?: unknown; secrets?: Record<string, string>; files?: Record<string, string>; views?: MarkdownView[] } = {}) {
 	const files: Record<string, string> = options.files ?? { [NOTE]: before, [HISTORY]: '["d1:old"]' };
 	const written: string[] = [];
+	const folders = ['Books'];
 	let onRename: (file: { path: string }, from: string) => void = () => {};
 	const app = {
 		secretStorage: { getSecret: (name: string) => (options.secrets ?? { 'my-secret': PASSWORD })[name] ?? null },
+		metadataCache: { getFileCache: () => null },
 		workspace: { getLeavesOfType: () => (options.views ?? []).map((view) => ({ view })) },
 		vault: {
 			configDir: '.obsidian',
 			on: (_event: string, callback: typeof onRename) => (onRename = callback),
 			adapter: { exists: async (path: string) => path in files, read: async (path: string) => files[path] },
-			getFolderByPath: (path: string) => (path === 'Books' ? {} : null),
+			getFolderByPath: (path: string) => (folders.includes(path) ? {} : null),
 			getMarkdownFiles: () => Object.keys(files).filter((path) => path.endsWith('.md')).map((path) => ({ path })),
+			create: async (path: string, text: string) => {
+				if (path in files) throw new Error('File already exists.');
+				files[path] = text;
+				written.push(path);
+			},
+			createFolder: async (path: string) => void folders.push(path),
+			cachedRead: async (file: { path: string }) => files[file.path],
 			getFileByPath: (path: string) => (path in files ? { path } : null),
 			process: async (file: { path: string }, change: (text: string) => string) => {
 				files[file.path] = change(files[file.path]!);
@@ -35,7 +53,7 @@ function start(options: { data?: unknown; secrets?: Record<string, string>; file
 	const plugin = new CrossPointQuotes(app as never, { id: 'crosspoint-quotes' } as never);
 	const disk = plugin as unknown as { saved: PluginData };
 	disk.saved = ('data' in options ? options.data : saved) as PluginData;
-	return { plugin, files, written, disk, rename: (from: string, to: string) => onRename({ path: to }, from) };
+	return { plugin, files, written, disk, folders, rename: (from: string, to: string) => onRename({ path: to }, from) };
 }
 
 let requests: string[];
@@ -72,7 +90,7 @@ describe('preview', () => {
 		const { plugin, files, written } = start();
 		await plugin.onload();
 		await plugin.preview();
-		expect(shown()).toContain('1 new highlight in 1 book.');
+		expect(shown()).toContain('1 new highlight in 1 book or article.');
 		expect(shown()).toContain(`Goes to: ${NOTE}`);
 		expect(shown()).toContain('New (note: My note)');
 		expect(shown()).not.toContain('Old');
@@ -111,7 +129,7 @@ describe('import', () => {
 		await plugin.import();
 		expect(files[NOTE]).toBe(after);
 		expect(written).toEqual([NOTE]);
-		expect(disk.saved).toEqual({ ...saved, historyRead: true, imported: ['d1:old', 'd1:new'], notes: { d1: NOTE } });
+		expect(disk.saved).toEqual({ ...saved, ...noWallabag, historyRead: true, imported: ['d1:old', 'd1:new'], notes: { d1: NOTE } });
 		expect(shown()).toContain('1 quote added.');
 	});
 
@@ -241,5 +259,83 @@ describe('import', () => {
 		await Promise.all([plugin.import(), plugin.import()]);
 		expect(written).toEqual([NOTE]);
 		expect(notices).toEqual(['Already checking for highlights.']);
+	});
+});
+
+describe('Wallabag articles', () => {
+	const secrets = { 'my-secret': PASSWORD, 'wb-client': 'invented-client-secret', 'wb-password': 'invented-wb-password' };
+	let wallabag: (path: string, body?: string) => unknown;
+	beforeEach(() => {
+		wallabag = (path) => {
+			if (path === '/api/info') return { status: 200, headers: {}, json: { appname: 'wallabag', version: '2.6.19' } };
+			if (path === '/oauth/v2/token') return { status: 200, headers: {}, json: { access_token: 'invented-token' } };
+			return { status: 200, headers: {}, json: { id: 12, title: 'Full: title', url: 'https://a.example/x', domain_name: 'a.example' } };
+		};
+		network.handler = ({ url, body }) => {
+			requests.push(url);
+			if (url.startsWith('http://wallabag.example:8082/')) return wallabag(url.slice('http://wallabag.example:8082'.length), body);
+			const items = url.endsWith('/clippings')
+				? [{ document: 'w', id: 'x', text: 'Words', note: null, created_at: 1780000000 }]
+				: [{ document: 'w', title: 'x', filename: 'WB 12 - Title.epub' }];
+			return { status: 200, headers: {}, json: { items, next: null } };
+		};
+	});
+	const begin = (files: Record<string, string> = {}) =>
+		start({ data: { ...saved, ...wallabagSettings, historyRead: true, imported: [] }, secrets, files });
+
+	it('creates the folder and the note, then adds to that note', async () => {
+		const { plugin, files, folders } = begin();
+		await plugin.onload();
+		await plugin.import();
+		expect(folders).toContain('Articles');
+		expect(files['Articles/Title.md']).toContain('Title: "Full: title"');
+		expect(files['Articles/Title.md']).toContain('1. "Words"');
+		await plugin.import();
+		expect(Object.keys(files)).toEqual(['Articles/Title.md']);
+	});
+
+	it('needs no Wallabag when the note exists', async () => {
+		const { plugin, files } = begin({ 'Articles/Old name.md': '---\nwallabag_id: 12\n---\n### Highlights\n' });
+		await plugin.onload();
+		await plugin.import();
+		expect(files['Articles/Old name.md']).toContain('1. "Words"');
+		expect(requests.some((url) => url.includes('wallabag'))).toBe(false);
+	});
+
+	it('preview does not contact Wallabag', async () => {
+		const { plugin, files } = begin();
+		await plugin.onload();
+		await plugin.preview();
+		expect(shown()).toContain('Goes to a new note: Articles/Title.md');
+		expect(requests.some((url) => url.includes('wallabag'))).toBe(false);
+		expect(files).toEqual({});
+	});
+
+	it('checks the connection', async () => {
+		const { plugin } = begin();
+		await plugin.onload();
+		await plugin.checkWallabag();
+		expect(notices).toEqual(['Connected to Wallabag 2.6.19. Signed in.']);
+	});
+
+	it('never shows or saves a secret when Wallabag fails', async () => {
+		const all = Object.values(secrets).concat('invented-token');
+		const failures: (typeof wallabag)[] = [
+			(_path, body) => ({ status: 400, headers: {}, json: { error: body } }),
+			(_path, body) => {
+				throw new Error(`failed: ${body} ${all.join(' ')}`);
+			},
+			() => ({ status: 200, headers: {}, json: null }),
+		];
+		for (const failure of failures) {
+			wallabag = failure;
+			const { plugin, files, disk } = begin();
+			await plugin.onload();
+			await plugin.checkWallabag();
+			await plugin.import();
+			expect(files).toEqual({});
+			for (const secret of all) expect(notices.join() + shown() + JSON.stringify(disk.saved)).not.toContain(secret);
+		}
+		expect(notices).toHaveLength(3);
 	});
 });
