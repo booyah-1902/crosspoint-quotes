@@ -1,11 +1,9 @@
 {
-	"id": "sample-plugin",
-	"name": "Sample Plugin",
-	"version": "1.0.0",
-	"minAppVersion": "1.0.0",
-	"description": "Demonstrates some of the capabilities of the Obsidian API.",
-	"author": "Obsidian",
-	"authorUrl": "https://obsidian.md",
-	"fundingUrl": "https://obsidian.md/pricing",
-	"isDesktopOnly": false
+	"id": "crosspoint-quotes",
+	"name": "CrossPoint Quotes",
+	"version": "0.1.0",
+	"minAppVersion": "1.11.4",
+	"description": "Add highlights from a CrossPoint reader to your own notes, without changing what you wrote.",
+	"author": "booyah-1902",
+	"isDesktopOnly": true
 }
