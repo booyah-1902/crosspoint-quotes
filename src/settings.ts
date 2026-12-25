@@ -1,4 +1,5 @@
 import { App, normalizePath, PluginSettingTab, SecretComponent, Setting } from 'obsidian';
+import { addIds } from './history';
 import type CrossPointQuotes from './main';
 import type { PluginData, Settings } from './types';
 
@@ -46,9 +47,35 @@ export function readData(data: unknown): PluginData {
 	};
 }
 
+/**
+ * Combines this copy's data with a newer data.json. Settings come from the file.
+ * No imported highlight is forgotten, and nothing this copy dealt with is queued again.
+ */
+export function mergeData(mine: PluginData, disk: PluginData, exists: (path: string) => boolean): PluginData {
+	const known = new Set(mine.imported);
+	const notes = { ...mine.notes, ...disk.notes };
+	for (const [document, path] of Object.entries(mine.notes)) {
+		// An old file can hold a note's old name.
+		if (exists(path)) notes[document] = path;
+	}
+	const queue = addIds(
+		mine.wallabagQueue,
+		disk.wallabagQueue.filter((key) => !known.has(key)),
+	);
+	return {
+		...disk,
+		historyRead: mine.historyRead || disk.historyRead,
+		imported: addIds(mine.imported, disk.imported),
+		notes,
+		wallabagQueue: disk.sendToWallabag ? queue : [],
+	};
+}
+
 const cleanFolder = (value: string) => (value ? normalizePath(value) : '');
 
 export class QuotesSettingTab extends PluginSettingTab {
+	private shown = false;
+
 	constructor(
 		app: App,
 		private readonly plugin: CrossPointQuotes,
@@ -56,7 +83,18 @@ export class QuotesSettingTab extends PluginSettingTab {
 		super(app, plugin);
 	}
 
+	/** Automatic imports wait while this is true, so a half-typed address or folder is never used. */
+	isOpen(): boolean {
+		return this.shown && this.containerEl.isConnected;
+	}
+
+	hide(): void {
+		this.shown = false;
+		super.hide();
+	}
+
 	display(): void {
+		this.shown = true;
 		const { containerEl } = this;
 		containerEl.empty();
 
@@ -74,7 +112,7 @@ export class QuotesSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName('Import automatically on this device')
 			.setDesc(
-				'Checks when Obsidian starts, and then every 15 minutes. Turn this on for one device only. Two devices adding to the same note can create conflict copies.',
+				'Checks when Obsidian starts, and then every 15 minutes. It waits while these settings are open. Turn this on for one device only. Two devices adding to the same note can create conflict copies.',
 			)
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.isAutomatic()).onChange((on) => this.plugin.setAutomatic(on)),

@@ -113,6 +113,16 @@ describe('appendQuotes', () => {
 		expect(add('## Highlights\n1. "One and two"\n', 'One').added).toBe(1);
 	});
 
+	it('does not take a tag for the heading', () => {
+		const before = '#Highlights\nIntro\n\n## Thoughts\n1. mine\n2.\n';
+		expect(add(before, 'One').text).toBe(`${before}\n## Highlights\n1. "One"\n`);
+	});
+
+	it('keeps your note when its highlight has no words', () => {
+		expect(add('## Highlights\n', { text: ' ', note: 'Mine' })).toEqual({ text: '## Highlights\n1. ""\n   Mine\n', added: 1, alreadyThere: 0 });
+		expect(add('## Highlights\n', { text: ' ', note: '' })).toEqual({ text: '## Highlights\n', added: 0, alreadyThere: 0 });
+	});
+
 	it('puts a note on an indented line under its new quote', () => {
 		const before = '## Highlights\n1. "One"\nMy thought\n2.\n\n## Next\n';
 		expect(add(before, { text: 'Two', note: ' My\n note ' }, 'Three').text).toBe(

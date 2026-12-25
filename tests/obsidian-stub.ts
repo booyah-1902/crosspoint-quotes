@@ -92,7 +92,10 @@ export class MarkdownView {
 	}
 }
 
-export class PluginSettingTab {}
+export class PluginSettingTab {
+	containerEl = { isConnected: true };
+	hide(): void {}
+}
 export class SecretComponent {}
 export const normalizePath = (path: string) => path.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/|\/$/g, '');
 export const requestUrl = async (request: { url: string; headers: Record<string, string>; body?: string }) => network.handler(request);

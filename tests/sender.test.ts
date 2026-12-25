@@ -83,6 +83,14 @@ describe('sendQueued', () => {
 		expect(posts.map(({ quote }) => quote)).toEqual(['One', 'Two']);
 	});
 
+	it('stops as soon as the switch is turned off', async () => {
+		const s = state('a', 'b');
+		const { posts, wallabag } = server('<p>One Two</p>');
+		const turnOff = async () => void (s.wallabagQueue = []);
+		await sendQueued(books, [mark('a', 'One'), mark('b', 'Two')], s, wallabag, turnOff);
+		expect(posts).toHaveLength(1);
+	});
+
 	it('forgets a highlight that was deleted on the reader', async () => {
 		const s = state('gone');
 		s.wallabagQueue.push('book:x');

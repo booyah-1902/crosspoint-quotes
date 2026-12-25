@@ -28,6 +28,8 @@ export async function sendQueued(
 	save: () => Promise<void>,
 ): Promise<SendReport> {
 	const report: SendReport = { sent: 0, skipped: [], problem: '' };
+	/** False once the switch is turned off, because that empties the queue. */
+	const stillWaiting = (highlight: Highlight) => state.wallabagQueue.includes(keyOf(highlight));
 	const done = async (highlight: Highlight) => {
 		const key = keyOf(highlight);
 		state.wallabagQueue = state.wallabagQueue.filter((item) => item !== key);
@@ -55,6 +57,7 @@ export async function sendQueued(
 				report.skipped.push({ title, reason });
 				await done(highlight);
 			};
+			if (!items.some(stillWaiting)) continue;
 			const entry = await wallabag.entry(id);
 			if (!entry) {
 				for (const highlight of items) await skip(highlight, 'the article was deleted from Wallabag');
@@ -63,6 +66,7 @@ export async function sendQueued(
 			const content = typeof entry.content === 'string' ? entry.content : '';
 			const present = new Set((await wallabag.quotes(id)).map(compact));
 			for (const highlight of items) {
+				if (!stillWaiting(highlight)) continue;
 				const quote = highlight.text.trim();
 				if (present.has(compact(quote))) {
 					await done(highlight);

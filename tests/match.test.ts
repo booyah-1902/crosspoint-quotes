@@ -9,6 +9,8 @@ const find = (title: string, ...names: string[]) => {
 it('says whether the match is exact', () => {
 	expect(findNote('Dune', ['Books/A - Dune.md'])).toEqual({ path: 'Books/A - Dune.md', exact: true });
 	expect(findNote('It', ['Books/Getting It Done.md'])).toEqual({ path: 'Books/Getting It Done.md', exact: false });
+	// Another book of the same series must not count as exact.
+	expect(findNote('Mistborn: The Well', ['Books/B - Mistborn.md'])).toEqual({ path: 'Books/B - Mistborn.md', exact: false });
 });
 
 describe('findNote', () => {
